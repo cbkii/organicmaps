@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 PACKAGE = 'app.organicmaps.incar.profileable'
 DATA = Path(__file__).resolve().parents[2] / 'data'
@@ -13,7 +14,11 @@ RESUMED = re.compile(r'^\s*(?:mResumedActivity|ResumedActivity|topResumedActivit
 
 
 def adb(*args, timeout=10):
-    return subprocess.run(['adb', *args], capture_output=True, timeout=timeout, check=True).stdout
+    try:
+        return subprocess.run(['adb', *args], capture_output=True, timeout=timeout, check=True).stdout
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or exc.stdout or b'').decode(errors='replace')[-512:]
+        raise RuntimeError(f'ADB {args[0]} failed ({exc.returncode}): {detail!r}') from exc
 
 
 def require_emulator(package):
@@ -23,15 +28,25 @@ def require_emulator(package):
         raise RuntimeError('Refusing a non-emulator target')
 
 
-def seed():
+def fixture_directory(log, pid):
+    # API 30 reported this directory as writable inside Maps even though the
+    # shell's /sdcard directory test failed. Never take a destination from a log.
+    dest = f'/storage/emulated/0/Android/data/{PACKAGE}/files'
+    marker = re.compile(r'^\s*\d\d-\d\d\s+[\d:.]+\s+(\d+)\s+\d+\s+I\s+OMcore\s*:'
+                        r'.*SetWritableDir\(\): Writable path =\s*(\S+)\s*$', re.MULTILINE)
+    paths = {path.rstrip('/') for owner, path in marker.findall(log) if owner == pid}
+    if not pid.isdigit() or int(pid) <= 0 or paths != {dest}:
+        raise RuntimeError('Current profileable process did not confirm the expected user 0 map directory')
+    return dest
+
+
+def seed(proof):
     # The job archives stdout as fixtures.txt even when setup aborts.
+    print('verify current Maps writable directory', flush=True)
+    pid = adb('shell', 'pidof', '-s', PACKAGE).decode().strip()
+    dest = fixture_directory((proof / 'logcat-app-2.txt').read_text(errors='replace'), pid)
     print('stop profileable app', flush=True)
     adb('shell', 'am', 'force-stop', PACKAGE)
-    # The clean launch has created the external files directory. The normal
-    # World migration path reads file versions and registers these two maps.
-    dest = f'/sdcard/Android/data/{PACKAGE}/files'
-    print('check external files directory', flush=True)
-    adb('shell', 'test', '-d', dest)
     for name in ('World.mwm', 'WorldCoasts.mwm'):
         local, remote = DATA / name, f'{dest}/{name}'
         print(f'hash local {name}', flush=True)
@@ -40,8 +55,14 @@ def seed():
         print(f'push {name}', flush=True)
         adb('push', str(local), remote, timeout=90)
         print(f'verify remote {name}', flush=True)
-        if adb('shell', 'sha256sum', remote, timeout=30).decode().split()[0] != expected:
-            raise RuntimeError(f'Incomplete fixture transfer for {name}')
+        # Use the same ADB sync service in both directions. Keep the readback
+        # outside the proof folder so large fixtures never enter CI artifacts.
+        with TemporaryDirectory() as tmp:
+            copy = Path(tmp) / name
+            adb('pull', remote, str(copy), timeout=90)
+            with copy.open('rb') as source:
+                if hashlib.file_digest(source, 'sha256').hexdigest() != expected:
+                    raise RuntimeError(f'Incomplete fixture transfer for {name}')
         print(f'{name} {expected}')
 
 
@@ -92,7 +113,7 @@ if __name__ == '__main__':
         print('check CI emulator identity', flush=True)
     require_emulator(package)
     if action == 'seed':
-        seed()
+        seed(Path(folder))
     elif action == 'route-entry' and len(args) == 1 and args[0].isdigit():
         check(Path(folder), action, args[0])
     elif action in ('prepared', 'baseline', 'warm', 'compact', 'full'):

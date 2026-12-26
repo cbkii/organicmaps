@@ -55,15 +55,48 @@ class PreparedMapSmokeTest(unittest.TestCase):
                 worlds.require_emulator(worlds.PACKAGE)
             run.assert_called_once_with('shell', 'getprop', 'ro.kernel.qemu')
 
-    def test_failed_fixture_transfer_records_stage_and_stops(self):
+    def test_seed_uses_app_selected_directory_and_checks_transferred_bytes(self):
         from contextlib import redirect_stdout
         from io import StringIO
 
+        dest = f'/storage/emulated/0/Android/data/{worlds.PACKAGE}/files'
         with TemporaryDirectory() as tmp, patch.object(worlds, 'DATA', Path(tmp)):
-            (Path(tmp) / 'World.mwm').write_bytes(b'fixture')
-            log = StringIO()
-            with patch.object(worlds, 'adb', side_effect=[b'', b'', RuntimeError('transfer')]) as run:
-                with redirect_stdout(log), self.assertRaisesRegex(RuntimeError, 'transfer'):
-                    worlds.seed()
-                self.assertEqual(3, run.call_count)
-                self.assertEqual(['push World.mwm'], log.getvalue().splitlines()[-1:])
+            root = Path(tmp)
+            for name in ('World.mwm', 'WorldCoasts.mwm'):
+                (root / name).write_bytes(name.encode())
+            for problem in ('', 'push', 'corrupt', 'wrong-user', 'stale-pid', 'ambiguous'):
+                transfers = []
+                def sync(*args, **kwargs):
+                    if args == ('shell', 'pidof', '-s', worlds.PACKAGE):
+                        return b'2384\n'
+                    if args == ('shell', 'am', 'force-stop', worlds.PACKAGE):
+                        return b''
+                    if args[0] == 'push':
+                        self.assertEqual(args[2], dest + '/' + Path(args[1]).name)
+                        transfers.append(Path(args[1]).name)
+                        if problem == 'push':
+                            raise RuntimeError('transfer')
+                        return b''
+                    if args[0] == 'pull':
+                        self.assertEqual(args[1], dest + '/' + transfers[-1])
+                        Path(args[2]).write_bytes(b'bad' if problem == 'corrupt' else transfers[-1].encode())
+                        return b''
+                    self.fail(f'Unexpected shell access {args}')
+
+                pid = 99 if problem == 'stale-pid' else 2384
+                path = dest.replace('/0/', '/10/') if problem == 'wrong-user' else dest
+                line = f'12-26 09:34:08.676  {pid}  {pid} I OMcore  : (main) SetWritableDir(): Writable path =  {path}/\n'
+                if problem == 'ambiguous':
+                    line += line.replace(path, '/data/data/other/files')
+                (root / 'logcat-app-2.txt').write_text(line)
+                log = StringIO()
+                with self.subTest(problem=problem), patch.object(worlds, 'adb', side_effect=sync), redirect_stdout(log):
+                    if problem:
+                        with self.assertRaises(RuntimeError):
+                            worlds.seed(root)
+                        self.assertEqual(['World.mwm'] if problem in ('push', 'corrupt') else [], transfers)
+                        if problem == 'push':
+                            self.assertEqual('push World.mwm', log.getvalue().splitlines()[-1])
+                    else:
+                        worlds.seed(root)
+                        self.assertEqual(['World.mwm', 'WorldCoasts.mwm'], transfers)
