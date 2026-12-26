@@ -15,6 +15,7 @@ import androidx.annotation.MainThread;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import app.organicmaps.sdk.util.Config;
+import app.organicmaps.sdk.util.concurrency.ThreadPool;
 import app.organicmaps.sdk.util.concurrency.UiThread;
 import app.organicmaps.sdk.util.log.Logger;
 import java.util.ArrayList;
@@ -138,8 +139,9 @@ public enum TtsPlayer
       if (mPendingUtterances.isEmpty())
       {
         finishVoiceTestLocked(completion);
+        // Keep the failure until delivery. A synchronous onError can be followed by a throw
+        // from the same speak() call, which invalidates the original delivery during shutdown.
         final Runnable failure = mSpeechFailure;
-        mSpeechFailure = null;
         // Release while holding the same lock used to begin a replacement playback epoch. This guarantees an old
         // completion cannot abandon audio focus after a new queue has already requested it.
         releaseAudioFocusSafely();
@@ -244,7 +246,7 @@ public enum TtsPlayer
     }
     catch (RuntimeException e)
     {
-      failClosedForEngine(generation, "setting language", e);
+      failClosedForEngine(generation, "setting language", e, null);
       return false;
     }
   }
@@ -548,16 +550,16 @@ public enum TtsPlayer
     }
   }
 
-  private void failClosedForEngine(int generation, @NonNull String operation, @NonNull RuntimeException e)
+  private void failClosedForEngine(int generation, @NonNull String operation, @NonNull RuntimeException e,
+                                   @Nullable Integer failedQueue)
   {
     Logger.e(TAG, "TextToSpeech failed while " + operation, e);
     // Vendor callbacks are not guaranteed to run on the main thread. Keep the native turn-notification update made
     // by lockDown()/setEnabled() on the normal UI-thread path, and never let an old engine failure disable a new one.
     UiThread.run(() -> {
-      if (generation != mInitGeneration)
+      if (generation != mInitGeneration || !shutdownTts(failedQueue))
         return;
       ++mInitGeneration;
-      shutdownTts();
       mInitializing = false;
       lockDown();
       notifyStateChanged();
@@ -566,21 +568,33 @@ public enum TtsPlayer
 
   private void shutdownTts()
   {
-    final TextToSpeech tts = mTts;
-    mTts = null;
+    shutdownTts(null);
+  }
+
+  // A failed submission may transfer one fresh error cue to the new epoch. Engine replacement,
+  // language changes and ordinary shutdown must only invalidate the old queue.
+  private boolean shutdownTts(@Nullable Integer failedQueue)
+  {
+    final TextToSpeech tts;
     synchronized (mPlaybackLock)
     {
+      if (failedQueue != null && failedQueue != mUtteranceGeneration.get())
+        return false;
+      tts = mTts;
+      mTts = null;
       // The current queue still owns audio focus at this point. Release it before invalidating the generation so
       // its now-stale completion callback is not the only path which could abandon that focus.
       releaseAudioFocusSafely();
-      clearVoiceTestLocked();
+      clearPlaybackCheckLocked();
+      final int generation = mUtteranceGeneration.incrementAndGet();
+      if (failedQueue != null && mSpeechFailure != null)
+        postSpeechFailure(mSpeechFailure, generation, mSpeechStartMs);
       mSpeechFailure = null;
-      mUtteranceGeneration.incrementAndGet();
       mPendingUtterances.clear();
       mAudioFocusManager = null;
     }
     if (tts == null)
-      return;
+      return true;
 
     try
     {
@@ -590,6 +604,7 @@ public enum TtsPlayer
     {
       Logger.w(TAG, "Failed to shutdown TextToSpeech", e);
     }
+    return true;
   }
 
   private void releaseAudioFocusSafely()
@@ -690,11 +705,11 @@ public enum TtsPlayer
     BUSY
   }
 
-  // A single short settings preview. Its owner and deadline are guarded by mPlaybackLock.
+  // Guarded by mPlaybackLock. Only the current queue may have a pending check.
   @Nullable
   private Consumer<TestResult> mVoiceTest;
   @Nullable
-  private Runnable mTestTimeout;
+  private Runnable mPlaybackCheck;
 
   @MainThread
   public void testVoice(@NonNull String text, @NonNull Consumer<TestResult> report)
@@ -718,12 +733,55 @@ public enum TtsPlayer
     }
   }
 
-  private void clearVoiceTestLocked()
+  private void clearPlaybackCheckLocked()
   {
-    if (mTestTimeout != null)
-      UiThread.cancelDelayedTasks(mTestTimeout);
-    mTestTimeout = null;
+    if (mPlaybackCheck != null)
+      UiThread.cancelDelayedTasks(mPlaybackCheck);
+    mPlaybackCheck = null;
     mVoiceTest = null;
+  }
+
+  // A disconnected service may never send onDone/onStop. Check once, off the UI thread,
+  // only if the queue is still pending. A long direction must never be stopped by a timer.
+  private void watchRouteSpeechLocked(@NonNull TextToSpeech tts, int generation)
+  {
+    mPlaybackCheck = () -> ThreadPool.getWorker().execute(() -> checkRouteSpeech(tts, generation));
+    UiThread.runLater(mPlaybackCheck, 10000L);
+  }
+
+  private void checkRouteSpeech(@NonNull TextToSpeech tts, int generation)
+  {
+    synchronized (mPlaybackLock)
+    {
+      if (generation != mUtteranceGeneration.get() || mPendingUtterances.isEmpty())
+        return;
+    }
+    try
+    {
+      if (tts.isSpeaking())
+        return;
+    }
+    catch (RuntimeException e)
+    {
+      Logger.w(TAG, "Cannot check navigation speech activity", e);
+      return;
+    }
+    UiThread.runLater(() -> releaseIdleSpeech(generation));
+  }
+
+  private void releaseIdleSpeech(int generation)
+  {
+    synchronized (mPlaybackLock)
+    {
+      if (generation != mUtteranceGeneration.get() || mPendingUtterances.isEmpty())
+        return;
+      Logger.w(TAG, "Navigation speech idle without completion " + generation);
+      clearPlaybackCheckLocked();
+      mPendingUtterances.clear();
+      mSpeechFailure = null;
+      mUtteranceGeneration.incrementAndGet();
+      releaseAudioFocusSafely();
+    }
   }
 
   private void beginVoiceTestLocked(@NonNull Consumer<TestResult> report, int generation)
@@ -732,7 +790,7 @@ public enum TtsPlayer
     mVoiceTest = report;
     // Some engines accept speak() without ever sending a terminal callback. Bound focus ownership
     // only for this short, fixed preview. Never impose a duration limit on real directions.
-    mTestTimeout = () ->
+    mPlaybackCheck = () ->
     {
       synchronized (mPlaybackLock)
       {
@@ -743,15 +801,15 @@ public enum TtsPlayer
       Logger.w(TAG, "Voice test timeout " + generation);
       report.accept(TestResult.TIMEOUT);
     };
-    UiThread.runLater(mTestTimeout, 10000L);
+    UiThread.runLater(mPlaybackCheck, 10000L);
   }
 
   private void finishVoiceTestLocked(@NonNull Completion completion)
   {
     final Consumer<TestResult> report = mVoiceTest;
+    clearPlaybackCheckLocked();
     if (report == null)
       return;
-    clearVoiceTestLocked();
     postTestResultLocked(report, completion == Completion.DONE ? TestResult.DONE : TestResult.FAILED);
   }
 
@@ -768,7 +826,14 @@ public enum TtsPlayer
   {
     // No stored directions and no retries. Never notify after replacement, stop or a late engine timeout.
     UiThread.runLater(() -> {
-      if (generation == mUtteranceGeneration.get() && isEnabled() && SystemClock.elapsedRealtime() - startMs <= 2000L)
+      synchronized (mPlaybackLock)
+      {
+        if (generation != mUtteranceGeneration.get())
+          return;
+        mSpeechFailure = null;
+      }
+      // A queue exception shuts down the engine, but must still respect the saved voice intent.
+      if (Config.TTS.isEnabled() && SystemClock.elapsedRealtime() - startMs <= 2000L)
         failure.run();
     });
   }
@@ -803,7 +868,7 @@ public enum TtsPlayer
         // Start the new playback epoch before requesting focus. A late callback which already acquired this lock
         // therefore finishes/relinquishes the old focus first; any later old callback observes the new generation and
         // cannot touch the replacement queue or focus.
-        clearVoiceTestLocked();
+        clearPlaybackCheckLocked();
         mSpeechFailure = null;
         utteranceGeneration = mUtteranceGeneration.incrementAndGet();
         mPendingUtterances.clear();
@@ -855,6 +920,8 @@ public enum TtsPlayer
       }
       if (test != null)
         beginVoiceTestLocked(test, utteranceGeneration);
+      else if (Config.isInCar())
+        watchRouteSpeechLocked(tts, utteranceGeneration);
       if (onSpeechFailure != null && Config.isInCar())
       {
         mSpeechStartMs = SystemClock.elapsedRealtime();
@@ -878,7 +945,20 @@ public enum TtsPlayer
       for (int i = 0; i < texts.length; ++i)
       {
         final int queueMode = i == 0 && !addMusicDelay ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD;
-        if (tts.speak(texts[i], queueMode, mParams, ids[i]) != TextToSpeech.SUCCESS)
+        int result;
+        try
+        {
+          result = tts.speak(texts[i], queueMode, mParams, ids[i]);
+        }
+        catch (RuntimeException e)
+        {
+          if (i == 0 || !Config.isInCar())
+            throw e;
+          // Keep an already admitted direction alive, as for a returned rejection below.
+          Logger.w(TAG, "Navigation follow-up failed " + ids[i], e);
+          result = TextToSpeech.ERROR;
+        }
+        if (result != TextToSpeech.SUCCESS)
         {
           Logger.w(TAG, "Voice submission rejected " + ids[i]);
           if (test != null)
@@ -916,8 +996,9 @@ public enum TtsPlayer
     }
     catch (RuntimeException e)
     {
-      failClosedForEngine(generation, "queueing speech", e);
-      return false;
+      failClosedForEngine(generation, "queueing speech", e, utteranceGeneration);
+      // Shutdown owns cleanup. A second stop would invalidate the queued backup cue.
+      return test == null;
     }
   }
 
@@ -927,8 +1008,12 @@ public enum TtsPlayer
     synchronized (mPlaybackLock)
     {
       if (!isReady() && mPendingUtterances.isEmpty())
+      {
+        // The service can end between an engine failure and its posted backup cue.
+        mUtteranceGeneration.incrementAndGet();
         return;
-      clearVoiceTestLocked();
+      }
+      clearPlaybackCheckLocked();
       mSpeechFailure = null;
       mUtteranceGeneration.incrementAndGet();
       releaseAudioFocusSafely();
