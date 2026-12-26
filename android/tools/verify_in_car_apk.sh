@@ -244,6 +244,7 @@ fi
 routing_jni_verifier="$(dirname -- "${BASH_SOURCE[0]}")/verify_routing_jni_contract.py"
 [[ -f "${routing_jni_verifier}" ]] || fail "Routing JNI contract verifier is missing: ${routing_jni_verifier}"
 python3 "${routing_jni_verifier}" --apk "${apk}" || fail "Routing JNI contract verification failed."
+python3 "$(dirname -- "${BASH_SOURCE[0]}")/verify_navigation_cue.py" --apk "${apk}" || fail "Navigation cue verification failed."
 
 manifest="${proof_dir}/manifest.xml"
 zip_list="${proof_dir}/zip-list.txt"
