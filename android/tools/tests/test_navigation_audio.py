@@ -240,6 +240,14 @@ public class Speech {
 
     def test_failed_boot_bind_cannot_mute_future_navigation(self):
         source = (SOUND / 'TtsPlayer.java').read_text()
+        route = (ROOT / 'libs/routing/src/main/java/app/organicmaps/routing/NavigationService.java').read_text()
+        self.assertIn('TtsPlayer.INSTANCE.prepareForActiveNavigation(this, RoutingController.get()::isNavigating)', route)
+        destroy = route.split('void onDestroy()')[1].split('void onLowMemory()')[0]
+        self.assertIn('TtsPlayer.INSTANCE.cancelNavigationPreparation()', destroy)
+        activity = (ROOT / 'app/src/main/java/app/organicmaps/MwmActivity.java').read_text()
+        planning = activity.split('void onPlanningStarted()')[1].split('void onResetToPlanningState()')[0]
+        self.assertIn('TtsPlayer.INSTANCE.prepareForRoutePlanning(this)', planning)
+        timeout = next(line.strip() for line in source.splitlines() if 'long INIT_TIMEOUT_MS =' in line)
         lifecycle = source[source.index('  private void lockDown()'):source.index('  public void initialize(')]
         preferred = source[source.index('  private boolean useSavedVoice('):
                            source.index('  private static void requireTtsSuccess(')]
@@ -255,15 +263,32 @@ public class Speech {
             pkg+'Recovery.java': '''package app.organicmaps.sdk.sound;
 import android.speech.tts.TextToSpeech;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 public class Recovery {
+  ''' + timeout + '''
+  static final String TAG="";
+  Runnable mNavigationPreparation,listener;
+  void addStateChangedListener(Runnable task){if(listener!=null)throw new AssertionError();listener=task;}
+  void removeStateChangedListener(Runnable task){if(listener==task)listener=null;}
+  static class Logger {static void i(Object... args){}}
+  static class UiThread {
+    static long delay;
+    static Runnable pending;
+    static void runLater(Runnable r,long d){if(pending!=null)throw new AssertionError();pending=r;delay=d;}
+    static void cancelDelayedTasks(Runnable r){if(r==pending)pending=null;}
+  }
   @interface NonNull {}
   static class Config {
     static boolean isInCar(){return true;}
-    static class TTS {static String lang="es-MX";static String getLanguage(){return lang;}}
+    static class TTS {
+      static String lang="es-MX";static String getLanguage(){return lang;}
+      static boolean enabled=true;
+      static boolean isEnabled(){return enabled;}
+    }
   }
   static class TextUtils {static boolean isEmpty(String s){return s==null||s.isEmpty();}}
   static class Pair<A,B> {A first;B second;Pair(A a,B b){first=a;second=b;}}
-  static class SystemClock {static long elapsedRealtime(){return 10000;}}
+  static class SystemClock {static long now=10000;static long elapsedRealtime(){return now;}}
   static class Context {Context getApplicationContext(){return this;}}
   boolean mInitializing,mUnavailable,mHasUsableLanguage,ready;
   int mInitGeneration,binds,stops;
@@ -289,6 +314,28 @@ public class Recovery {
     if(p.binds!=2||p.stops!=2)throw new AssertionError("hung bind not replaced");
     p.ready=true;p.prepareForNavigation(c);
     if(p.binds!=2||p.stops!=2)throw new AssertionError("healthy voice replaced");
+    p.ready=false;p.mUnavailable=true;
+    Config.TTS.enabled=false;p.prepareForRoutePlanning(c);
+    if(p.binds!=2)throw new AssertionError("muted preview");
+    Config.TTS.enabled=true;p.prepareForRoutePlanning(c);
+    if(p.binds!=3)throw new AssertionError("missed preview recovery");
+    p.mInitializing=true;p.mInitStartedMs=6500;
+    p.prepareForRoutePlanning(c);
+    p.prepareForActiveNavigation(c,()->true);
+    if(UiThread.delay!=1500||p.binds!=3)throw new AssertionError("renewed deadline");
+    Runnable old=p.listener;
+    p.mInitializing=false;p.lockDown();p.listener.run();
+    if(p.binds!=4||p.listener!=null||UiThread.pending!=null)throw new AssertionError("late failure");
+    p.mInitializing=true;p.prepareForActiveNavigation(c,()->true);
+    old.run();
+    if(p.binds!=4||p.listener==null)throw new AssertionError("stale callback");
+    SystemClock.now+=1500;UiThread.pending.run();
+    if(p.binds!=5||p.listener!=null||UiThread.pending!=null)throw new AssertionError("hung handoff");
+    p.mInitializing=true;p.mInitStartedMs=SystemClock.now;p.prepareForActiveNavigation(c,()->false);
+    p.mInitializing=false;p.lockDown();p.listener.run();
+    if(p.binds!=5||p.listener!=null||UiThread.pending!=null)throw new AssertionError("cancelled route");
+    p.prepareForActiveNavigation(c,()->true);
+    if(p.binds!=6||p.listener!=null||UiThread.pending!=null)throw new AssertionError("recursive retry");
     var tts=new TextToSpeech();
     if(!p.useSavedVoice(tts)||tts.calls!=1)throw new AssertionError("unrelated voice probes");
     Config.TTS.lang="missing";

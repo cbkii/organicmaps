@@ -218,6 +218,7 @@ public class NavigationService extends Service implements LocationListener
     mLastNotificationTurnResId = 0;
     mLastNotificationStreet = null;
     sOrganicMaps.getLocationHelper().removeListener(this);
+    TtsPlayer.INSTANCE.cancelNavigationPreparation();
     TtsPlayer.INSTANCE.stop();
 
     // The notification is cancelled automatically by the system.
@@ -283,7 +284,7 @@ public class NavigationService extends Service implements LocationListener
     if (!mPreparedSpeech)
     {
       mPreparedSpeech = true;
-      TtsPlayer.INSTANCE.prepareForNavigation(this);
+      TtsPlayer.INSTANCE.prepareForActiveNavigation(this, RoutingController.get()::isNavigating);
       OfflineNavigationVoicePack.prepareForNavigation(this);
       if (Config.isInCar())
         Logger.i(TAG, "Navigation voice " + TtsPlayer.getState());

@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 
 /**
  * {@code TtsPlayer} class manages available TTS voice languages.
@@ -33,9 +34,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <p>
  * At startup we check whether currently selected language is in our list of supported voices and its data is
  * downloaded. If not, we check system default locale. If failed, the same check is made for English language. Finally,
- * if mentioned checks fail we manually disable TTS, so the user must go to the settings and select preferred voice
- * language by hand. <p> If no core supported languages can be used by the system, TTS is locked down and can not be
- * enabled and used.
+ * if mentioned checks fail the user must select a downloaded voice in settings. InCar preserves the voice preference
+ * across temporary failures. A system with no supported languages cannot provide spoken instructions.
  */
 public enum TtsPlayer
 {
@@ -44,6 +44,7 @@ public enum TtsPlayer
   private static final String TAG = TtsPlayer.class.getSimpleName();
   private static final Locale DEFAULT_LOCALE = Locale.US;
   private static final float SPEECH_RATE = 1.0f;
+  private static final long INIT_TIMEOUT_MS = 5000L;
   private static final int TTS_SPEAK_DELAY_MILLIS = 50;
   private static final String TTS_SILENT_UTTERANCE_ID = "SILENT_DELAY";
 
@@ -147,6 +148,8 @@ public enum TtsPlayer
 
   private boolean mInitializing;
   private long mInitStartedMs;
+  @Nullable
+  private Runnable mNavigationPreparation;
   // Bumped on every initialize() start; the captured value lets the init callback
   // detect that it belongs to a TextToSpeech we've already shutdown and bail out.
   private int mInitGeneration;
@@ -283,6 +286,62 @@ public enum TtsPlayer
       setEnabled(false);
   }
 
+  private long remainingInitMs()
+  {
+    return INIT_TIMEOUT_MS - (SystemClock.elapsedRealtime() - mInitStartedMs);
+  }
+
+  /** Give a failed boot engine time to recover while the route is being planned. */
+  public void prepareForRoutePlanning(@NonNull Context context)
+  {
+    if (Config.isInCar() && (mUnavailable || (mInitializing && remainingInitMs() <= 0)) && Config.TTS.isEnabled())
+      prepareForNavigation(context);
+  }
+
+  /**
+   * A route can inherit a boot bind that has not yet reported its result. Give that bind the
+   * remainder of its original timeout. Only a failed or hung inherited bind gets one replacement.
+   * No directions are saved or replayed, and a route's own bind never schedules another attempt.
+   */
+  public void prepareForActiveNavigation(@NonNull Context context, @NonNull BooleanSupplier routeActive)
+  {
+    if (!Config.isInCar())
+      return;
+    cancelNavigationPreparation();
+    final int generation = mInitGeneration;
+    prepareForNavigation(context);
+    if (!mInitializing || generation != mInitGeneration || !Config.TTS.isEnabled())
+      return;
+
+    final Context app = context.getApplicationContext();
+    mNavigationPreparation = new Runnable() {
+      @Override
+      public void run()
+      {
+        if (mNavigationPreparation != this || (mInitializing && remainingInitMs() > 0))
+          return;
+
+        cancelNavigationPreparation();
+        if ((mInitializing || mUnavailable) && routeActive.getAsBoolean() && Config.TTS.isEnabled())
+        {
+          Logger.i(TAG, mInitializing ? "Navigation voice bind timeout" : "Navigation voice bind failed");
+          prepareForNavigation(app);
+        }
+      }
+    };
+    addStateChangedListener(mNavigationPreparation);
+    UiThread.runLater(mNavigationPreparation, Math.max(0L, remainingInitMs()));
+  }
+
+  public void cancelNavigationPreparation()
+  {
+    if (mNavigationPreparation == null)
+      return;
+    removeStateChangedListener(mNavigationPreparation);
+    UiThread.cancelDelayedTasks(mNavigationPreparation);
+    mNavigationPreparation = null;
+  }
+
   /** Retry a stale bind at foreground navigation admission or on opening voice settings. */
   public void prepareForNavigation(@NonNull Context context)
   {
@@ -292,7 +351,7 @@ public enum TtsPlayer
     updateTurnNotifications(false);
     // Let a recent bind finish. Replace a failed or stale boot attempt once,
     // never on GPS ticks. Do not override an explicit voice preference.
-    if (mInitializing && SystemClock.elapsedRealtime() - mInitStartedMs < 5000L)
+    if (mInitializing && remainingInitMs() > 0)
       return;
 
     ++mInitGeneration;
@@ -310,6 +369,7 @@ public enum TtsPlayer
     if (mTts != null || mInitializing || mUnavailable)
       return;
 
+    cancelNavigationPreparation();
     ensureEngineObserver(context);
     mInitializing = true;
     mInitStartedMs = SystemClock.elapsedRealtime();
@@ -791,7 +851,10 @@ public enum TtsPlayer
       if (Config.isInCar())
       {
         if (!enabled)
+        {
+          INSTANCE.cancelNavigationPreparation();
           INSTANCE.stop();
+        }
         Logger.i(TAG, "Voice enabled " + enabled);
       }
       notifyStateChanged();
