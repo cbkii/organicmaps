@@ -23,16 +23,24 @@ public class LanguageData
   public final String internalCode;
   public final boolean downloaded;
 
+  static String internalCodeFor(String line)
+  {
+    final int alias = line.indexOf(':');
+    if (alias >= 0)
+      return line.substring(alias + 1);
+    final int region = line.indexOf('-');
+    return region < 0 ? line : line.substring(0, region);
+  }
+
   LanguageData(String line, String name, TextToSpeech tts) throws NotAvailableException, IllegalArgumentException
   {
     this.name = name;
 
     String[] parts = line.split(":");
-    String code = (parts.length > 1 ? parts[1] : null);
 
     parts = parts[0].split("-");
     String language = parts[0];
-    internalCode = (code == null ? language : code);
+    internalCode = internalCodeFor(line);
 
     String country = (parts.length > 1 ? parts[1] : "");
     locale = new Locale(language, country);

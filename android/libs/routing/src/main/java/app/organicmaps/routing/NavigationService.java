@@ -70,6 +70,7 @@ public class NavigationService extends Service implements LocationListener
   @SuppressWarnings("NotNullFieldNotInitialized")
   @NonNull
   private MediaPlayerWrapper mPlayer;
+  private boolean mPreparedSpeech;
   @NonNull
   private final OfflineNavigationVoicePack.GpsSignalState mGpsSignalState =
       new OfflineNavigationVoicePack.GpsSignalState();
@@ -276,6 +277,12 @@ public class NavigationService extends Service implements LocationListener
       Logger.e(TAG, "Failed to start foreground service, stopping the service", e);
       stopSelf();
       return START_NOT_STICKY;
+    }
+
+    if (!mPreparedSpeech)
+    {
+      mPreparedSpeech = true;
+      TtsPlayer.INSTANCE.prepareForNavigation(this);
     }
 
     final LocationHelper locationHelper = sOrganicMaps.getLocationHelper();

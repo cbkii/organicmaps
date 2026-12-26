@@ -5,6 +5,7 @@ import android.database.ContentObserver;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
@@ -118,6 +119,7 @@ public enum TtsPlayer
   };
 
   private boolean mInitializing;
+  private long mInitStartedMs;
   // Bumped on every initialize() start; the captured value lets the init callback
   // detect that it belongs to a TextToSpeech we've already shutdown and bail out.
   private int mInitGeneration;
@@ -246,7 +248,32 @@ public enum TtsPlayer
   private void lockDown()
   {
     mUnavailable = true;
-    setEnabled(false);
+    // Engine failure is not an operator mute. Keep InCar fallback events
+    // available even when the first bind failed during boot.
+    if (Config.isInCar())
+      updateTurnNotifications(false);
+    else
+      setEnabled(false);
+  }
+
+  /** Called once per navigation service, after foreground admission and before the first location. */
+  public void prepareForNavigation(@NonNull Context context)
+  {
+    if (!Config.isInCar() || isReady())
+      return;
+
+    updateTurnNotifications(false);
+    // Let a recent bind finish. Replace a failed or stale boot attempt once,
+    // never on GPS ticks. Do not override an explicit voice preference.
+    if (mInitializing && SystemClock.elapsedRealtime() - mInitStartedMs < 5000L)
+      return;
+
+    ++mInitGeneration;
+    shutdownTts();
+    mInitializing = false;
+    mUnavailable = false;
+    mHasUsableLanguage = false;
+    initialize(context.getApplicationContext());
   }
 
   public void initialize(@NonNull Context context)
@@ -258,6 +285,7 @@ public enum TtsPlayer
 
     ensureEngineObserver(context);
     mInitializing = true;
+    mInitStartedMs = SystemClock.elapsedRealtime();
     final int generation = ++mInitGeneration;
 
     try
@@ -318,7 +346,15 @@ public enum TtsPlayer
 
     try
     {
-      refreshLanguages();
+      // A working saved voice needs one availability check, not a Binder
+      // round trip per supported language. Settings still lists every voice.
+      if (Config.isInCar() && useSavedVoice(tts))
+      {
+        mHasUsableLanguage = true;
+        updateTurnNotifications(Config.TTS.isEnabled());
+      }
+      else if (generation == mInitGeneration && tts == mTts)
+        refreshLanguages();
 
       // refreshLanguages() can lock TTS down when the engine is unusable. A missing selected/downloaded language is
       // not itself an engine failure; keep the configured engine available so settings can recover it later.
@@ -356,6 +392,28 @@ public enum TtsPlayer
       mReloadTriggered = false;
     }
     notifyStateChanged();
+  }
+
+  private boolean useSavedVoice(@NonNull TextToSpeech tts)
+  {
+    final String selected = Config.TTS.getLanguage();
+    if (TextUtils.isEmpty(selected))
+      return false;
+    for (Pair<String, String> entry : getSupportedLanguages())
+    {
+      if (!selected.equals(LanguageData.internalCodeFor(entry.first)))
+        continue;
+      try
+      {
+        final LanguageData voice = new LanguageData(entry.first, entry.second, tts);
+        return voice.downloaded && setLanguageInternal(voice);
+      }
+      catch (LanguageData.NotAvailableException unavailable)
+      {
+        return false;
+      }
+    }
+    return false;
   }
 
   private static void requireTtsSuccess(@NonNull String operation, int status)
@@ -554,10 +612,12 @@ public enum TtsPlayer
       return false;
     }
 
-    final boolean isMusicActive;
+    final boolean addMusicDelay;
     try
     {
-      isMusicActive = audioFocusManager.isMusicActive();
+      // InCar has already obtained transient navigation focus. Submit the
+      // first word immediately, without probing music or queueing silence.
+      addMusicDelay = !Config.isInCar() && audioFocusManager.isMusicActive();
     }
     catch (RuntimeException e)
     {
@@ -574,13 +634,13 @@ public enum TtsPlayer
       // Reserve every callback in this sequence before crossing into vendor code. A broken TTS implementation may
       // invoke onDone/onError before speak()/playSilentUtterance() returns; pre-accounting prevents such a callback
       // from observing zero, releasing focus, and then having the caller resurrect the queue count afterwards.
-      mTtsQueueSize.set(texts.length + (isMusicActive ? 1 : 0));
+      mTtsQueueSize.set(texts.length + (addMusicDelay ? 1 : 0));
     }
 
     final int generation = mInitGeneration;
     try
     {
-      if (isMusicActive
+      if (addMusicDelay
           && tts.playSilentUtterance(TTS_SPEAK_DELAY_MILLIS, TextToSpeech.QUEUE_FLUSH,
                                      makeUtteranceId(utteranceGeneration, TTS_SILENT_UTTERANCE_ID))
                  != TextToSpeech.SUCCESS)
@@ -591,7 +651,7 @@ public enum TtsPlayer
 
       for (int i = 0; i < texts.length; ++i)
       {
-        final int queueMode = i == 0 && !isMusicActive ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD;
+        final int queueMode = i == 0 && !addMusicDelay ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD;
         if (tts.speak(texts[i], queueMode, mParams, makeUtteranceId(utteranceGeneration, texts[i]))
             != TextToSpeech.SUCCESS)
         {
@@ -644,14 +704,17 @@ public enum TtsPlayer
   {
     final boolean wasEnabled = Config.TTS.isEnabled();
     Config.TTS.setEnabled(enabled);
+    updateTurnNotifications(enabled);
+    if (wasEnabled != enabled)
+      notifyStateChanged();
+  }
 
+  private static void updateTurnNotifications(boolean enabled)
+  {
     final Context context = INSTANCE.mContext;
     final boolean fallbackEnabled = context != null && OfflineNavigationVoicePack.isFallbackEnabled(context);
     nativeEnableTurnNotifications(
         TtsFallbackPolicy.shouldGenerateNotifications(enabled, Config.isInCar(), fallbackEnabled));
-
-    if (wasEnabled != enabled)
-      notifyStateChanged();
   }
 
   public float getVolume()
@@ -707,8 +770,9 @@ public enum TtsPlayer
 
     if (res == null || !res.downloaded)
     {
-      // Default locale can not be used too
-      Config.TTS.setEnabled(false);
+      // A missing voice may be temporary while the engine loads its data.
+      if (!Config.isInCar())
+        Config.TTS.setEnabled(false);
       return null;
     }
 
@@ -724,7 +788,7 @@ public enum TtsPlayer
     final LanguageData lang = refreshLanguagesInternal(res);
     mHasUsableLanguage = lang != null && setLanguage(lang);
 
-    setEnabled(Config.TTS.isEnabled());
+    updateTurnNotifications(Config.TTS.isEnabled() && (!Config.isInCar() || mHasUsableLanguage));
     notifyStateChanged();
     return res;
   }

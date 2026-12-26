@@ -4,7 +4,9 @@ import android.content.Context;
 import android.content.res.AssetFileDescriptor;
 import android.media.MediaPlayer;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.annotation.RawRes;
+import app.organicmaps.sdk.util.Config;
 import app.organicmaps.sdk.util.log.Logger;
 import java.io.File;
 import java.io.IOException;
@@ -22,6 +24,9 @@ public class MediaPlayerWrapper
   @NonNull
   private final ArrayDeque<File> mQueuedFiles = new ArrayDeque<>();
 
+  @Nullable
+  private final AudioFocusManager mCueFocus;
+  private boolean mHasFocus;
   private boolean mIsInitialized;
   private boolean mIsPreparing;
   private String mStreamKey;
@@ -34,6 +39,7 @@ public class MediaPlayerWrapper
     else
       mContext = context;
     mPlayer = new MediaPlayer();
+    mCueFocus = Config.isInCar() ? new AudioFocusManager(mContext, this::stop) : null;
     configurePlayer();
   }
 
@@ -92,8 +98,7 @@ public class MediaPlayerWrapper
     {
       // The player may still be idle or preparing when the owning service stops.
     }
-    clearPlaybackState();
-    clearSequence();
+    finishPlayback();
   }
 
   private boolean initialize(@RawRes int streamResId, @NonNull String key)
@@ -102,7 +107,10 @@ public class MediaPlayerWrapper
     try (final AssetFileDescriptor afd = mContext.getResources().openRawResourceFd(streamResId))
     {
       if (afd == null)
+      {
+        finishPlayback();
         return false;
+      }
       mPlayer.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
       return prepareAsync(key);
     }
@@ -118,7 +126,7 @@ public class MediaPlayerWrapper
     {
       Logger.w(TAG, "AssetFileDescriptor cannot be read", e);
     }
-    clearPlaybackState();
+    finishPlayback();
     return false;
   }
 
@@ -142,7 +150,7 @@ public class MediaPlayerWrapper
     {
       Logger.w(TAG, "Offline navigation clip cannot be read", e);
     }
-    clearPlaybackState();
+    finishPlayback();
     return false;
   }
 
@@ -196,44 +204,67 @@ public class MediaPlayerWrapper
       return;
     try
     {
-      if (!mPlayer.isPlaying())
-        mPlayer.start();
+      if (mPlayer.isPlaying())
+        return;
+      // Hold one transient navigation request across a multi-clip instruction.
+      // Never start a cue on denial, or resume it automatically after loss.
+      if (mCueFocus != null && !mHasFocus)
+      {
+        mHasFocus = mCueFocus.requestAudioFocus();
+        if (!mHasFocus)
+        {
+          finishPlayback();
+          return;
+        }
+      }
+      mPlayer.start();
     }
-    catch (IllegalStateException e)
+    catch (RuntimeException e)
     {
-      Logger.w(TAG, "MediaPlayer cannot resume playback", e);
+      Logger.w(TAG, "Cannot start navigation cue", e);
+      finishPlayback();
     }
   }
 
   private void onPrepared(@NonNull MediaPlayer unused)
   {
+    if (!mIsPreparing)
+      return;
     mIsPreparing = false;
     mIsInitialized = true;
-    try
-    {
-      mPlayer.start();
-    }
-    catch (IllegalStateException e)
-    {
-      Logger.w(TAG, "MediaPlayer cannot start after preparation", e);
-      clearPlaybackState();
-      clearSequence();
-    }
+    startIfPrepared();
   }
 
   private void onCompletion(@NonNull MediaPlayer unused)
   {
     clearPlaybackState();
-    if (mSequenceKey != null)
-      playNextQueuedFile();
+    if (mSequenceKey != null && playNextQueuedFile())
+      return;
+    finishPlayback();
   }
 
   private boolean onError(@NonNull MediaPlayer unused, int what, int extra)
   {
     Logger.w(TAG, "MediaPlayer playback error: what=" + what + ", extra=" + extra);
+    finishPlayback();
+    return true;
+  }
+
+  private void finishPlayback()
+  {
     clearPlaybackState();
     clearSequence();
-    return true;
+    if (mCueFocus == null || !mHasFocus)
+      return;
+    mHasFocus = false;
+    try
+    {
+      mCueFocus.releaseAudioFocus();
+    }
+    catch (RuntimeException e)
+    {
+      Logger.w(TAG, "Cannot release navigation cue focus", e);
+    }
   }
 
   private void clearPlaybackState()
