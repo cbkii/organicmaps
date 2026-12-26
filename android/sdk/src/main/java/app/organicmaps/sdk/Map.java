@@ -324,6 +324,12 @@ public final class Map
     return mSurfaceCreated;
   }
 
+  boolean hasReadySurface()
+  {
+    // A Vulkan context can outlive its surface. Reattachment also needs a valid resize.
+    return mSurfaceAttached && !mRequireResize;
+  }
+
   int getLastAppliedSurfaceWidth()
   {
     return mLastAppliedSurfaceWidth;

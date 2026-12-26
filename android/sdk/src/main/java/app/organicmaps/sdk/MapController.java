@@ -44,6 +44,11 @@ public class MapController implements DefaultLifecycleObserver
     return Map.isEngineCreated() && mMap.isContextCreated();
   }
 
+  public boolean hasReadySurface()
+  {
+    return isRenderingActive() && mMap.hasReadySurface();
+  }
+
   public void updateCompassOffset(int offsetX, int offsetY)
   {
     mMap.updateCompassOffset(mMapView.getContext(), offsetX, offsetY, true);

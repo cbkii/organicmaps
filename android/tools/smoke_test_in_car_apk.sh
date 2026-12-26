@@ -317,6 +317,12 @@ route_entry_once() {
     tail -n 300 "${system_logcat_file}" >&2
     fail "Crash evidence was found during landscape route entry."
   fi
+  if [[ "${IN_CAR_CI_WORLDS:-0}" == 1 ]]; then
+    python3 android/tools/ci_world_maps.py "${package_name}" "${proof_dir}" route-entry "${after_pid}" ||
+      fail "Prepared route entry must resume the same map task and submit exactly one plan."
+    route_entry_result="passed"
+    return
+  fi
   if grep -E 'RoutingController.*prepare \(p2p\)|InCarRouting.*Route plan submitted' "${app_logcat_file}" >/dev/null; then
     route_entry_result="passed"
     printf 'Landscape route entry reached RoutingController and remained alive as pid %s for %s seconds.\n' \

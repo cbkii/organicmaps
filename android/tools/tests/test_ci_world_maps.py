@@ -32,6 +32,20 @@ class PreparedMapSmokeTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'replaced'):
                     worlds.check(root, 'warm')
 
+    def test_prepared_route_needs_one_handoff_from_the_original_process_and_task(self):
+        marker = '01-01 00:00:00.001  1234  1234 I InCarRouting: (main) Route plan submitted\n'
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'prepared-task.txt').write_text('19')
+            log = root / 'logcat-app-route-entry.txt'
+            for task, text in [(20, marker), (19, ''), (19, marker * 2),
+                               (19, marker.replace('1234', '5678'))]:
+                log.write_text(text)
+                with self.subTest(task=task, text=text), self.assertRaises(ValueError):
+                    worlds.check_route(root, str(task), '1234')
+            log.write_text(marker)
+            worlds.check_route(root, '19', '1234')
+
     def test_fixture_rejects_real_device_and_release_identity(self):
         with patch.dict(worlds.os.environ, GITHUB_ACTIONS='true'), patch.object(worlds, 'adb', return_value=b'0') as run:
             with self.assertRaises(RuntimeError):

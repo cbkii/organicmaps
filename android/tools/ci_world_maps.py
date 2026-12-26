@@ -55,10 +55,25 @@ def task_id(dump):
     return task
 
 
-def check(proof, phase):
+def check_route(proof, task, pid):
+    if (proof / 'prepared-task.txt').read_text() != task:
+        raise ValueError('Route entry replaced the prepared map task')
+    # A failed --pid capture can leave a system-wide threadtime log instead.
+    # Only count the profileable handoff marker owned by the surviving process.
+    log = (proof / 'logcat-app-route-entry.txt').read_text(errors='replace')
+    marker = re.compile(r'^\s*\d\d-\d\d\s+[\d:.]+\s+(\d+)\s+\d+\s+I\s+InCarRouting\s*:\s*'
+                        r'(?:\(main\) )?Route plan submitted\s*$', re.MULTILINE)
+    count = marker.findall(log).count(pid)
+    if count != 1:
+        raise ValueError(f'Expected exactly one profileable route handoff, got {count}')
+
+
+def check(proof, phase, pid=None):
     dump = adb('shell', 'dumpsys', 'activity', 'activities').decode()
     (proof / f'{phase}-activities.txt').write_text(dump)
     task = task_id(dump)
+    if phase == 'route-entry':
+        check_route(proof, task, pid)
     if phase == 'warm' and (proof / 'baseline-task.txt').read_text() != task:
         raise ValueError('Warm re-entry replaced the map task')
     (proof / f'{phase}-task.txt').write_text(task)
@@ -70,12 +85,16 @@ def check(proof, phase):
 
 
 if __name__ == '__main__':
-    package, folder, action = sys.argv[1:]
+    package, folder, action, *args = sys.argv[1:]
+    if args and action != 'route-entry':
+        raise ValueError('Only route-entry accepts a process ID')
     if action == 'seed':
         print('check CI emulator identity', flush=True)
     require_emulator(package)
     if action == 'seed':
         seed()
+    elif action == 'route-entry' and len(args) == 1 and args[0].isdigit():
+        check(Path(folder), action, args[0])
     elif action in ('prepared', 'baseline', 'warm', 'compact', 'full'):
         check(Path(folder), action)
     else:

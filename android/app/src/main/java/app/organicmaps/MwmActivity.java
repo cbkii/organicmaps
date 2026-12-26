@@ -376,7 +376,10 @@ public class MwmActivity extends BaseMwmFragmentActivity
     resumeInCarLocationIfAllowed();
 
     mRenderingInitialized = true;
-    processIntent();
+    if (BuildConfig.IS_IN_CAR)
+      processPendingInCarIntent();
+    else
+      processIntent();
     migrateOAuthCredentials();
   }
 
@@ -1142,13 +1145,13 @@ public class MwmActivity extends BaseMwmFragmentActivity
       processIntent();
   }
 
-  // A warm VIEW can arrive between surface detach and reattachment. The existing engine
-  // will not repeat initialization. Resume and surface restoration can happen in either
-  // order, so both consult the same current intent and processIntent's one-shot claim.
+  // A warm VIEW can arrive while the engine survives without a surface. Initialization,
+  // fragment resume and surface restoration can arrive in any order. All three use
+  // processIntent's one-shot claim on the current intent.
   private void processPendingInCarIntent()
   {
     if (mInCarFragmentsResumed && mRenderingInitialized && !mIntentConsumed && !isFinishing() && !isDestroyed()
-        && mMapController.isRenderingActive())
+        && mMapController.hasReadySurface())
       processIntent();
   }
 
