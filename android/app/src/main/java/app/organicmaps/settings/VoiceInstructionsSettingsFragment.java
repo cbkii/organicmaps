@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.content.res.Resources;
 import android.os.Bundle;
 import android.speech.tts.TextToSpeech;
 import android.text.Spannable;
@@ -37,6 +38,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 public class VoiceInstructionsSettingsFragment extends BaseXmlSettingsFragment
 {
@@ -67,6 +69,7 @@ public class VoiceInstructionsSettingsFragment extends BaseXmlSettingsFragment
   @Nullable
   private MediaPlayerWrapper mTestPlayer;
   private boolean mTestEnablesVoice;
+  private final Consumer<TtsPlayer.TestResult> mTestResult = this::onTestResult;
   private final Runnable mVoiceReady = this::onVoiceReady;
 
   @NonNull
@@ -185,6 +188,12 @@ public class VoiceInstructionsSettingsFragment extends BaseXmlSettingsFragment
       if (!TtsPlayer.isEnabled())
         return false;
 
+      if (BuildConfig.IS_IN_CAR)
+      {
+        TtsPlayer.INSTANCE.testVoice(mTtsTestStringArray.get(0), mTestResult);
+        return true;
+      }
+
       Utils.showSnackbar(view, getString(R.string.pref_tts_playing_test_voice));
       TtsPlayer.INSTANCE.playTurnNotifications(new String[] {mTtsTestStringArray.get(mTestStringIndex)});
       mTestStringIndex++;
@@ -202,6 +211,23 @@ public class VoiceInstructionsSettingsFragment extends BaseXmlSettingsFragment
     initVolume();
     initTtsLangInfoLink();
     initSpeedCamerasPrefs();
+  }
+
+  private void onTestResult(@NonNull TtsPlayer.TestResult result)
+  {
+    final View view = getView();
+    if (view == null || !isResumed())
+      return;
+    @StringRes
+    final int message = switch (result)
+    {
+      case DONE -> R.string.in_car_voice_test_done;
+      case FAILED -> R.string.in_car_voice_test_failed;
+      case TIMEOUT -> R.string.in_car_voice_test_timeout;
+      case NO_FOCUS -> R.string.in_car_voice_test_no_focus;
+      case BUSY -> R.string.in_car_voice_test_busy;
+    };
+    Utils.showSnackbar(view, getString(message));
   }
 
   @Override
@@ -232,6 +258,8 @@ public class VoiceInstructionsSettingsFragment extends BaseXmlSettingsFragment
   @Override
   public void onStop()
   {
+    if (BuildConfig.IS_IN_CAR)
+      TtsPlayer.INSTANCE.cancelVoiceTest(mTestResult);
     if (mTestPlayer != null)
     {
       mTestPlayer.release();
@@ -340,9 +368,14 @@ public class VoiceInstructionsSettingsFragment extends BaseXmlSettingsFragment
       // Update array of TTS test strings. Strings are taken from resources using selected TTS language.
       final Configuration config = new Configuration(getResources().getConfiguration());
       config.setLocale(mCurrentLanguage.locale);
-      mTtsTestStringArray = Arrays.asList(
-          requireContext().createConfigurationContext(config).getResources().getStringArray(R.array.app_tips));
-      Collections.shuffle(mTtsTestStringArray);
+      final Resources resources = requireContext().createConfigurationContext(config).getResources();
+      if (BuildConfig.IS_IN_CAR)
+        mTtsTestStringArray = Collections.singletonList(resources.getString(R.string.pref_tts_enable_title));
+      else
+      {
+        mTtsTestStringArray = Arrays.asList(resources.getStringArray(R.array.app_tips));
+        Collections.shuffle(mTtsTestStringArray);
+      }
       mTestStringIndex = 0;
     }
 

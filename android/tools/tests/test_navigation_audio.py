@@ -81,12 +81,27 @@ public class Cache {
         source = (SOUND / 'TtsPlayer.java').read_text()
         completion = source[source.index('  private enum Completion'):source.index('  // Invalidates callbacks')]
         stop = source[source.index('  private void handleStop('):source.index('  private boolean mInitializing;')]
+        preview = source[source.index('  public enum TestResult'):source.index('  private void postSpeechFailure(')]
         start = source.index('  private boolean speakSequence(')
         end = source.index('  public void stop()', start)
         run_probe({'Speech.java': '''
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.*;
+import java.util.function.Consumer;
 public class Speech {
+  @interface MainThread {}
+  static class UiThread {
+    static Runnable timer;
+    static List<Runnable> posts=new ArrayList<>();
+    static void runLater(Runnable r,long delay){
+      if(timer!=null||delay!=10000)throw new AssertionError("deadline");
+      timer=r;
+    }
+    static void runLater(Runnable r){posts.add(r);}
+    static void cancelDelayedTasks(Runnable r){if(r==timer)timer=null;}
+    static void flush(){for(Runnable r:posts)r.run();posts.clear();}
+  }
+  boolean isEnabled(){return Config.TTS.isEnabled();}
   @interface NonNull {}
   @interface Nullable {}
   static class SystemClock {static long elapsedRealtime(){return 100;}}
@@ -95,7 +110,10 @@ public class Speech {
   boolean focus;
   void releaseAudioFocusSafely(){focus=false;}
   void postSpeechFailure(Runnable f,int generation,long start){f.run();}
-  void stop(){throw new AssertionError();}
+  void stop(){
+    clearVoiceTestLocked();mUtteranceGeneration.incrementAndGet();
+    mPendingUtterances.clear();releaseAudioFocusSafely();
+  }
   static class Config {
     static boolean car=true;
     static boolean isInCar(){return car;}
@@ -111,9 +129,10 @@ public class Speech {
   class TextToSpeech {
     static final int QUEUE_FLUSH=0, QUEUE_ADD=1, SUCCESS=0;
     List<String> calls=new ArrayList<>();
-    boolean refuseNext;
+    boolean refuseNext, reject;
     int speak(String text,int mode,Object params,String id){
       if(!id.matches("[0-9]+:[0-9]+"))throw new AssertionError("prompt leaked in id");
+      if(reject){handleStop(id,Completion.ERROR);return -1;}
       calls.add(text+mode);return refuseNext&&mode==QUEUE_ADD?-1:SUCCESS;
     }
     int playSilentUtterance(long duration,int mode,String id){calls.add("silent"+mode);return SUCCESS;}
@@ -128,7 +147,7 @@ public class Speech {
   List<String> mPendingUtterances=new ArrayList<>();
   TextToSpeech mTts=new TextToSpeech();
   AudioFocusManager mAudioFocusManager=new AudioFocusManager();
-''' + completion + stop + source[start:end] + '''
+''' + completion + stop + preview + source[start:end] + '''
   public static void main(String[] args){
     Speech p=new Speech();
     String[] words={"first","next"};
@@ -154,6 +173,29 @@ public class Speech {
       if(p.focus||tones[0]!=before+(terminal==Completion.ERROR?1:0))
         throw new AssertionError("completion after partial rejection "+terminal);
     }
+    List<TestResult> results=new ArrayList<>();
+    Consumer<TestResult> report=results::add;
+    p.testVoice("sample",report);
+    Runnable timer=UiThread.timer;
+    String sample=p.mPendingUtterances.get(0);
+    if(!p.focus||!results.isEmpty())throw new AssertionError("reported before completion");
+    timer.run();p.handleStop(sample,Completion.DONE);UiThread.flush();
+    if(p.focus||UiThread.timer!=null||!results.equals(List.of(TestResult.TIMEOUT)))
+      throw new AssertionError("missing terminal callback");
+    p.testVoice("sample",report);
+    p.handleStop(p.mPendingUtterances.get(0),Completion.DONE);UiThread.flush();
+    p.mAudioFocusManager.granted=false;p.testVoice("sample",report);UiThread.flush();
+    p.mAudioFocusManager.granted=true;p.mTts.reject=true;p.testVoice("sample",report);UiThread.flush();
+    if(p.focus||UiThread.timer!=null||
+        !results.equals(List.of(TestResult.TIMEOUT,TestResult.DONE,TestResult.NO_FOCUS,TestResult.FAILED)))
+      throw new AssertionError("wrong or duplicate result "+results);
+    p.mTts.reject=false;p.testVoice("sample",report);timer=UiThread.timer;
+    p.speakSequence(new String[]{"route"},null);
+    timer.run();p.cancelVoiceTest(report);
+    p.testVoice("sample",report);UiThread.flush();
+    if(!p.focus||UiThread.timer!=null||results.size()!=5||results.get(4)!=TestResult.BUSY
+        ||!p.mTts.calls.get(p.mTts.calls.size()-1).equals("route0"))
+      throw new AssertionError("preview displaced route");
     p.mTts.calls.clear();p.mTts.refuseNext=false;Config.car=false;
     if(!p.speakSequence(words,null)||!p.mTts.calls.equals(List.of("silent0","first1","next1"))
         ||p.mPendingUtterances.size()!=3)throw new AssertionError("non-InCar changed");
@@ -404,7 +446,8 @@ public class Settings extends Fragment {
     static void removeStateChangedListener(Runnable r){if(listener==r)listener=null;}
     static void addStateChangedListener(Runnable r){if(listener!=null)throw new AssertionError();listener=r;}
     void prepareForNavigation(Object context){binds++;state=State.INITIALIZING;}
-    void playTurnNotifications(String[] text){if(!isEnabled())throw new AssertionError();spoken++;}
+    void playTurnNotifications(String[] text){throw new AssertionError("no result tracking");}
+    void testVoice(String text,Runnable callback){if(!isEnabled()||!text.equals("test"))throw new AssertionError();spoken++;}
   }
   static class BuildConfig {static boolean IS_IN_CAR=true;}
   static class R {static class string {
@@ -427,7 +470,7 @@ public class Settings extends Fragment {
   List<String> mTtsTestStringArray=List.of("test");
   int mTestStringIndex;
   boolean mTestEnablesVoice;
-  Runnable mVoiceReady=this::onVoiceReady;
+  Runnable mTestResult=()->{},mVoiceReady=this::onVoiceReady;
   void updateTts(){
     if(TtsPlayer.listener!=null)TtsPlayer.listener.run();
     showVoiceControls(TtsPlayer.isEnabled());
@@ -484,6 +527,7 @@ public class Cue {
   }
   int sTtsFallbackSoundResId=99,tones;
   String TAG="";
+  void finishVoiceTestLocked(Completion completion){}
   Cue mPlayer=this;
   boolean mPreparedSpeech=true, enabled=true, held;
   void playback(int id){if(held||id!=99)throw new AssertionError("wrong cue");tones++;}

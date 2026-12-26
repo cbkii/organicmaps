@@ -11,6 +11,7 @@ import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.text.TextUtils;
 import android.util.Pair;
+import androidx.annotation.MainThread;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import app.organicmaps.sdk.util.Config;
@@ -22,6 +23,7 @@ import java.util.Locale;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 /**
  * {@code TtsPlayer} class manages available TTS voice languages.
@@ -135,6 +137,7 @@ public enum TtsPlayer
       }
       if (mPendingUtterances.isEmpty())
       {
+        finishVoiceTestLocked(completion);
         final Runnable failure = mSpeechFailure;
         mSpeechFailure = null;
         // Release while holding the same lock used to begin a replacement playback epoch. This guarantees an old
@@ -570,6 +573,7 @@ public enum TtsPlayer
       // The current queue still owns audio focus at this point. Release it before invalidating the generation so
       // its now-stale completion callback is not the only path which could abandon that focus.
       releaseAudioFocusSafely();
+      clearVoiceTestLocked();
       mSpeechFailure = null;
       mUtteranceGeneration.incrementAndGet();
       mPendingUtterances.clear();
@@ -677,6 +681,89 @@ public enum TtsPlayer
       stop();
   }
 
+  public enum TestResult
+  {
+    DONE,
+    FAILED,
+    TIMEOUT,
+    NO_FOCUS,
+    BUSY
+  }
+
+  // A single short settings preview. Its owner and deadline are guarded by mPlaybackLock.
+  @Nullable
+  private Consumer<TestResult> mVoiceTest;
+  @Nullable
+  private Runnable mTestTimeout;
+
+  @MainThread
+  public void testVoice(@NonNull String text, @NonNull Consumer<TestResult> report)
+  {
+    if (!Config.isInCar() || !isEnabled())
+      return;
+    if (!speakSequence(new String[] {text}, null, report))
+    {
+      cancelVoiceTest(report);
+      report.accept(TestResult.FAILED);
+    }
+  }
+
+  @MainThread
+  public void cancelVoiceTest(@NonNull Consumer<TestResult> report)
+  {
+    synchronized (mPlaybackLock)
+    {
+      if (mVoiceTest == report)
+        stop();
+    }
+  }
+
+  private void clearVoiceTestLocked()
+  {
+    if (mTestTimeout != null)
+      UiThread.cancelDelayedTasks(mTestTimeout);
+    mTestTimeout = null;
+    mVoiceTest = null;
+  }
+
+  private void beginVoiceTestLocked(@NonNull Consumer<TestResult> report, int generation)
+  {
+    Logger.i(TAG, "Voice test submitted " + generation);
+    mVoiceTest = report;
+    // Some engines accept speak() without ever sending a terminal callback. Bound focus ownership
+    // only for this short, fixed preview. Never impose a duration limit on real directions.
+    mTestTimeout = () ->
+    {
+      synchronized (mPlaybackLock)
+      {
+        if (mVoiceTest != report || generation != mUtteranceGeneration.get())
+          return;
+        stop();
+      }
+      Logger.w(TAG, "Voice test timeout " + generation);
+      report.accept(TestResult.TIMEOUT);
+    };
+    UiThread.runLater(mTestTimeout, 10000L);
+  }
+
+  private void finishVoiceTestLocked(@NonNull Completion completion)
+  {
+    final Consumer<TestResult> report = mVoiceTest;
+    if (report == null)
+      return;
+    clearVoiceTestLocked();
+    postTestResultLocked(report, completion == Completion.DONE ? TestResult.DONE : TestResult.FAILED);
+  }
+
+  private void postTestResultLocked(@NonNull Consumer<TestResult> report, @NonNull TestResult result)
+  {
+    final int generation = mUtteranceGeneration.get();
+    UiThread.runLater(() -> {
+      if (generation == mUtteranceGeneration.get())
+        report.accept(result);
+    });
+  }
+
   private void postSpeechFailure(@NonNull Runnable failure, int generation, long startMs)
   {
     // No stored directions and no retries. Never notify after replacement, stop or a late engine timeout.
@@ -687,6 +774,12 @@ public enum TtsPlayer
   }
 
   private boolean speakSequence(@NonNull String[] texts, @Nullable Runnable onSpeechFailure)
+  {
+    return speakSequence(texts, onSpeechFailure, null);
+  }
+
+  private boolean speakSequence(@NonNull String[] texts, @Nullable Runnable onSpeechFailure,
+                                @Nullable Consumer<TestResult> test)
   {
     if (!Config.TTS.isEnabled() || texts.length == 0)
       return false;
@@ -701,14 +794,26 @@ public enum TtsPlayer
     {
       synchronized (mPlaybackLock)
       {
+        // Never let a second tap flush an active direction or restart a preview.
+        if (test != null && !mPendingUtterances.isEmpty())
+        {
+          postTestResultLocked(test, TestResult.BUSY);
+          return true;
+        }
         // Start the new playback epoch before requesting focus. A late callback which already acquired this lock
         // therefore finishes/relinquishes the old focus first; any later old callback observes the new generation and
         // cannot touch the replacement queue or focus.
+        clearVoiceTestLocked();
         mSpeechFailure = null;
         utteranceGeneration = mUtteranceGeneration.incrementAndGet();
         mPendingUtterances.clear();
         if (!audioFocusManager.requestAudioFocus())
-          return false;
+        {
+          if (test == null)
+            return false;
+          postTestResultLocked(test, TestResult.NO_FOCUS);
+          return true;
+        }
       }
     }
     catch (RuntimeException e)
@@ -748,6 +853,8 @@ public enum TtsPlayer
         ids[i] = makeUtteranceId(utteranceGeneration, Integer.toString(i));
         mPendingUtterances.add(ids[i]);
       }
+      if (test != null)
+        beginVoiceTestLocked(test, utteranceGeneration);
       if (onSpeechFailure != null && Config.isInCar())
       {
         mSpeechStartMs = SystemClock.elapsedRealtime();
@@ -774,6 +881,12 @@ public enum TtsPlayer
         if (tts.speak(texts[i], queueMode, mParams, ids[i]) != TextToSpeech.SUCCESS)
         {
           Logger.w(TAG, "Voice submission rejected " + ids[i]);
+          if (test != null)
+          {
+            // A synchronous onError may already have retired this preview.
+            handleStop(ids[i], Completion.ERROR);
+            return true;
+          }
           if (i > 0 && Config.isInCar())
           {
             // A rejected "then" must not stop the turn already accepted by the engine.
@@ -815,6 +928,7 @@ public enum TtsPlayer
     {
       if (!isReady() && mPendingUtterances.isEmpty())
         return;
+      clearVoiceTestLocked();
       mSpeechFailure = null;
       mUtteranceGeneration.incrementAndGet();
       releaseAudioFocusSafely();

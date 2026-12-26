@@ -100,6 +100,11 @@
   <string name="in_car_test_tone">Test backup tone</string>
   <string name="in_car_navigation_voice_on">Turn on voice guidance</string>
   <string name="in_car_navigation_voice_off">Mute voice guidance</string>
+  <string name="in_car_voice_test_done">Speech engine finished. If silent, compare the test tone.</string>
+  <string name="in_car_voice_test_failed">Voice test failed. Check the installed voice and speech engine.</string>
+  <string name="in_car_voice_test_no_focus">Android denied audio focus. The voice test could not start.</string>
+  <string name="in_car_voice_test_timeout">No completion from the speech engine. Test stopped.</string>
+  <string name="in_car_voice_test_busy">Wait for the current voice prompt to finish.</string>
   <string name="in_car_navigation_voice_test">Enable and test voice guidance</string>
   <string name="in_car_end_navigation">End navigation</string>
   <string name="in_car_edit_route">Edit route</string>
