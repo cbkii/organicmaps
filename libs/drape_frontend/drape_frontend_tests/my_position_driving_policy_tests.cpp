@@ -84,4 +84,22 @@ UNIT_TEST(MyPositionDrivingPolicy_StationaryHoldReleasesOnMeaningfulDisplacement
   TEST(!ShouldHoldFreeDrivingCamera(false, true, true, true, below, 33.0), ());
   TEST(!ShouldHoldFreeDrivingCamera(false, true, true, false, -1.0, 33.0), ());
 }
+
+UNIT_TEST(MyPositionDrivingPolicy_CreepUsesFixAccuracyWithoutRotatingAtRest)
+{
+  auto const hold = [](double speed, double distance, double accuracy)
+  { return ShouldHoldFreeDrivingCamera(false, true, true, speed >= 0.0, speed, distance, accuracy); };
+  TEST(hold(1.0, 2.9, 2.0), ());
+  TEST(!hold(1.0, 3.0, 2.0), ());
+  TEST(!hold(1.0, 4.5, 3.0), ());
+  TEST(hold(0.5, 5.9, 2.0), ());
+  TEST(!hold(0.0, 6.0, 2.0), ());
+  TEST(hold(-1.0, 4.0, 2.0), ());
+  TEST(hold(0.0, 12.0, 8.0), ());
+  TEST(hold(1.0, 29.0, 50.0), ());
+  TEST(hold(1.0, 29.0, 0.0), ());
+  TEST(hold(1.0, 29.0, std::numeric_limits<double>::quiet_NaN()), ());
+  TEST(!hold(1.0, 30.0, 50.0), ());
+  TEST(!HasReliableDrivingCourse(false, true, true, 1.0, true, 180.0), ());
+}
 }  // namespace

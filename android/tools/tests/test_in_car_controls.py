@@ -251,14 +251,16 @@ class RibbonTest {
         # Execute the production acceptance/hold prefix, before unrelated animation/rendering.
         prefix = body[:body.index("  bool const isMovingFast")]
         source = r'''
-#include <cstdint>
+#include "drape_frontend/my_position_driving_policy.hpp"
+#include <cmath>
 #include <cassert>
+namespace replay { namespace driving_policy = df::driving_policy;
 struct Point { double x=0,y=0; };
 struct Rect { double SizeX() const { return 20; } };
 namespace m2 { using PointD=Point; using RectD=Rect; }
 namespace mercator {
 Point FromLatLon(double x,double y) { return {x,y}; }
-double DistanceOnEarth(Point,Point) { return 1; }
+double DistanceOnEarth(Point a,Point b) { return std::abs(a.x-b.x); }
 Rect MetersToXY(double,double,double) { return {}; }
 }
 namespace location { struct GpsInfo {
@@ -267,13 +269,13 @@ namespace location { struct GpsInfo {
  bool HasMonotonicTimestamp() const { return m_monotonicTimestamp>0; }
  bool HasSpeed() const { return true; }
 }; }
-namespace driving_policy { bool ShouldHoldFreeDrivingCamera(bool,bool,bool,bool,double,double) { return true; } }
+
 constexpr double kUnknownAutoZoom=-1;
 struct Owner {
  bool m_isInRouting=false,m_isDrivingView=true,m_isPositionAssigned=true;
  bool m_hasLastHeldDrivingPosition=false;
  int64_t m_lastRecenterObservationNanos=19000000000;
- Point m_position{7,0},m_lastHeldDrivingPosition;
+ Point m_position{41,0},m_lastHeldDrivingPosition;
  double m_errorRadius=0,m_horizontalAccuracy=100,m_autoScale2d=0,m_autoScale3d=0;
  double CalculateZoomBySpeed(double,bool) { return 2; }
  Point GetDrawablePosition() { return m_position; }
@@ -285,22 +287,40 @@ struct Owner {
 ''' + prefix + r'''
  }
 };
+}
 int main() {
- Owner o; location::GpsInfo fix;
+ using namespace replay;
+ Owner o; replay::location::GpsInfo fix;
  o.update(fix);
- assert(o.m_position.x==7 && o.m_lastHeldDrivingPosition.x==42 && o.m_hasLastHeldDrivingPosition);
+ assert(o.m_position.x==41 && o.m_lastHeldDrivingPosition.x==42 && o.m_hasLastHeldDrivingPosition);
  assert(o.m_horizontalAccuracy==5 && o.m_errorRadius==10 && o.m_autoScale2d==4);
  fix.m_monotonicTimestamp=19; fix.m_latitude=99; fix.m_horizontalAccuracy=70;
  o.update(fix);
  assert(o.m_lastHeldDrivingPosition.x==42 && o.m_horizontalAccuracy==5 && o.m_hasLastHeldDrivingPosition);
  assert(o.m_lastRecenterObservationNanos==20000000000);
+ // One metre per second in a queue. The rendered position must follow cumulative progress.
+ fix.m_horizontalAccuracy=2;
+ for(int i=1;i<=18;++i) {
+   fix.m_monotonicTimestamp=20+i; fix.m_latitude=42+i;
+   o.update(fix);
+   assert(fix.m_latitude-o.m_position.x<=3);
+ }
+ const double atStop=o.m_position.x;
+ fix.m_speed=0; fix.m_monotonicTimestamp=39; fix.m_latitude=atStop+1.5;
+ o.update(fix);
+ assert(o.m_position.x==atStop && o.m_hasLastHeldDrivingPosition);
+ // A final precise fix must still catch up even if the provider now reports zero speed.
+ fix.m_latitude=atStop+9; fix.m_monotonicTimestamp=40;
+ o.update(fix);
+ assert(o.m_position.x==atStop+9 && !o.m_hasLastHeldDrivingPosition);
 }
 '''
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "held.cpp"
             binary = Path(tmp) / "held"
             src.write_text(source)
-            subprocess.run([compiler, "-D__ANDROID__", "-std=c++17", str(src), "-o", str(binary)],
+            subprocess.run([compiler, "-D__ANDROID__", "-std=c++20", "-DRELEASE", "-ffast-math",
+                            "-I", str(ROOT / "libs"), str(src), "-o", str(binary)],
                            check=True, timeout=30)
             subprocess.run([str(binary)], check=True, timeout=10)
 

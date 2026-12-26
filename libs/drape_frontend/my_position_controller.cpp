@@ -482,7 +482,7 @@ void MyPositionController::OnLocationUpdate(location::GpsInfo const & info, bool
   }
 
   if (driving_policy::ShouldHoldFreeDrivingCamera(m_isInRouting, m_isDrivingView, m_isPositionAssigned, info.HasSpeed(),
-                                                  info.m_speed, displacementMeters))
+                                                  info.m_speed, displacementMeters, info.m_horizontalAccuracy))
   {
     // Keep position jitter out of the camera, but accuracy and zoom belong to the latest
     // accepted fix, including when recenter/route start consumes the held position.

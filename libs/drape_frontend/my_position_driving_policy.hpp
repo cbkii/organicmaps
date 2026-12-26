@@ -2,6 +2,7 @@
 
 #include "platform/location.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <cstdint>
 
@@ -50,12 +51,23 @@ inline bool HasReliableDrivingCourse(bool isRouting, bool isDriving, bool hasSpe
 }
 
 inline bool ShouldHoldFreeDrivingCamera(bool isRouting, bool isDrivingView, bool positionAssigned, bool hasSpeed,
-                                        double speedMps, double displacementMeters)
+                                        double speedMps, double displacementMeters,
+                                        double horizontalAccuracyMeters = -1.0)
 {
   if (isRouting || !isDrivingView || !positionAssigned)
     return false;
-  if (displacementMeters >= kStationaryHoldRadiusMeters)
+  if (hasSpeed && speedMps >= kStationarySpeedMps)
     return false;
-  return !hasSpeed || speedMps < kStationarySpeedMps;
+
+  // Measure from the last displayed point so small steps through a queue accumulate.
+  // A stopped receiver needs more jitter allowance than a slow roll. Never extrapolate
+  // beyond the fix or promote a low-speed bearing to a reliable driving course.
+  double radius = kStationaryHoldRadiusMeters;
+  if (IsFiniteCourseValue(horizontalAccuracyMeters) && horizontalAccuracyMeters > 0.0)
+  {
+    bool const creeping = hasSpeed && speedMps >= 0.8;
+    radius = std::clamp(horizontalAccuracyMeters * (creeping ? 1.5 : 2.0), creeping ? 3.0 : 6.0, radius);
+  }
+  return displacementMeters < radius;
 }
 }  // namespace df::driving_policy
