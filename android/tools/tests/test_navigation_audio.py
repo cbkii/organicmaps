@@ -79,6 +79,8 @@ public class Cache {
 
     def test_focus_to_first_word_and_queue_accounting(self):
         source = (SOUND / 'TtsPlayer.java').read_text()
+        completion = source[source.index('  private enum Completion'):source.index('  // Invalidates callbacks')]
+        stop = source[source.index('  private void handleStop('):source.index('  private boolean mInitializing;')]
         start = source.index('  private boolean speakSequence(')
         end = source.index('  public void stop()', start)
         run_probe({'Speech.java': '''
@@ -90,7 +92,9 @@ public class Speech {
   static class SystemClock {static long elapsedRealtime(){return 100;}}
   Runnable mSpeechFailure;
   long mSpeechStartMs;
-  void postSpeechFailure(Runnable f,int generation,long start){throw new AssertionError();}
+  boolean focus;
+  void releaseAudioFocusSafely(){focus=false;}
+  void postSpeechFailure(Runnable f,int generation,long start){f.run();}
   void stop(){throw new AssertionError();}
   static class Config {
     static boolean car=true;
@@ -98,18 +102,19 @@ public class Speech {
     static class TTS { static boolean isEnabled(){ return true; } }
   }
   static class Logger {static void w(Object...args){} static void d(Object...args){} static void i(Object...args){}}
-  static class AudioFocusManager {
+  class AudioFocusManager {
     boolean granted=true;
     int queries;
-    boolean requestAudioFocus(){return granted;}
+    boolean requestAudioFocus(){focus=granted;return granted;}
     boolean isMusicActive(){queries++;return true;}
   }
   class TextToSpeech {
     static final int QUEUE_FLUSH=0, QUEUE_ADD=1, SUCCESS=0;
     List<String> calls=new ArrayList<>();
+    boolean refuseNext;
     int speak(String text,int mode,Object params,String id){
       if(!id.matches("[0-9]+:[0-9]+"))throw new AssertionError("prompt leaked in id");
-      calls.add(text+mode);return SUCCESS;
+      calls.add(text+mode);return refuseNext&&mode==QUEUE_ADD?-1:SUCCESS;
     }
     int playSilentUtterance(long duration,int mode,String id){calls.add("silent"+mode);return SUCCESS;}
   }
@@ -123,7 +128,7 @@ public class Speech {
   List<String> mPendingUtterances=new ArrayList<>();
   TextToSpeech mTts=new TextToSpeech();
   AudioFocusManager mAudioFocusManager=new AudioFocusManager();
-''' + source[start:end] + '''
+''' + completion + stop + source[start:end] + '''
   public static void main(String[] args){
     Speech p=new Speech();
     String[] words={"first","next"};
@@ -133,7 +138,23 @@ public class Speech {
     p.mTts.calls.clear();p.mAudioFocusManager.granted=false;
     if(p.speakSequence(words,null)||!p.mTts.calls.isEmpty()||p.mPendingUtterances.size()!=0)
       throw new AssertionError("focus denial did not stop speech");
-    Config.car=false;p.mAudioFocusManager.granted=true;
+    p.mAudioFocusManager.granted=true;p.mTts.refuseNext=true;
+    int[] tones={0};
+    for(Completion terminal:Completion.values()){
+      int before=tones[0];
+      p.mTts.calls.clear();
+      if(!p.speakSequence(new String[]{"first","next","last"},()->tones[0]++)
+          ||!p.mTts.calls.equals(List.of("first0","next1"))||!p.focus
+          ||p.mPendingUtterances.size()!=1||tones[0]!=before)
+        throw new AssertionError("rejected follow-up cancelled the accepted turn");
+      String gen=p.mUtteranceGeneration.get()+":";
+      p.handleStop(gen+"1",Completion.ERROR);
+      if(!p.focus)throw new AssertionError("late rejection callback released focus");
+      p.handleStop(gen+"0",terminal);
+      if(p.focus||tones[0]!=before+(terminal==Completion.ERROR?1:0))
+        throw new AssertionError("completion after partial rejection "+terminal);
+    }
+    p.mTts.calls.clear();p.mTts.refuseNext=false;Config.car=false;
     if(!p.speakSequence(words,null)||!p.mTts.calls.equals(List.of("silent0","first1","next1"))
         ||p.mPendingUtterances.size()!=3)throw new AssertionError("non-InCar changed");
   }
@@ -389,7 +410,7 @@ public class Settings extends Fragment {
     def test_engine_failure_allows_one_current_route_tone_only(self):
         src = (SOUND / 'TtsPlayer.java').read_text()
         completion = src[src.index('  private enum Completion'):src.index('  }', src.index('  private enum Completion')) + 3]
-        stop = src[src.index('    private void handleStop('):src.index('  };', src.index('    private void handleStop('))]
+        stop = src[src.index('  private void handleStop('):src.index('  private boolean mInitializing;')]
         post = src[src.index('  private void postSpeechFailure('):src.index('  private boolean speakSequence(')]
         route = (ROOT / 'libs/routing/src/main/java/app/organicmaps/routing/NavigationService.java').read_text()
         failure = route[route.index('  private void onSpeechFailure()'):route.index('  private void onLocationUnavailable()')]

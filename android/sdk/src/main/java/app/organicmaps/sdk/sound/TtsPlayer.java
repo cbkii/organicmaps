@@ -117,33 +117,33 @@ public enum TtsPlayer
       Logger.w(TAG, "TTS Utterance error: " + utteranceId + ", code: " + errorCode);
       handleStop(utteranceId, Completion.ERROR);
     }
+  };
 
-    private void handleStop(@NonNull String utteranceId, @NonNull Completion completion)
+  private void handleStop(@NonNull String utteranceId, @NonNull Completion completion)
+  {
+    synchronized (mPlaybackLock)
     {
-      synchronized (mPlaybackLock)
+      // A duplicate or stale callback cannot finish another part or release its focus.
+      if (!mPendingUtterances.remove(utteranceId))
+        return;
+      if (completion != Completion.ERROR)
       {
-        // A duplicate or stale callback cannot finish another part or release its focus.
-        if (!mPendingUtterances.remove(utteranceId))
-          return;
-        if (completion != Completion.ERROR)
-        {
-          // Flushed or interrupted speech must never trigger an error tone.
-          mSpeechFailure = null;
-          Logger.i(TAG, (completion == Completion.DONE ? "Voice finished " : "Voice stopped ") + utteranceId);
-        }
-        if (mPendingUtterances.isEmpty())
-        {
-          final Runnable failure = mSpeechFailure;
-          mSpeechFailure = null;
-          // Release while holding the same lock used to begin a replacement playback epoch. This guarantees an old
-          // completion cannot abandon audio focus after a new queue has already requested it.
-          releaseAudioFocusSafely();
-          if (failure != null)
-            postSpeechFailure(failure, mUtteranceGeneration.get(), mSpeechStartMs);
-        }
+        // Flushed or interrupted speech must never trigger an error tone.
+        mSpeechFailure = null;
+        Logger.i(TAG, (completion == Completion.DONE ? "Voice finished " : "Voice stopped ") + utteranceId);
+      }
+      if (mPendingUtterances.isEmpty())
+      {
+        final Runnable failure = mSpeechFailure;
+        mSpeechFailure = null;
+        // Release while holding the same lock used to begin a replacement playback epoch. This guarantees an old
+        // completion cannot abandon audio focus after a new queue has already requested it.
+        releaseAudioFocusSafely();
+        if (failure != null)
+          postSpeechFailure(failure, mUtteranceGeneration.get(), mSpeechStartMs);
       }
     }
-  };
+  }
 
   private boolean mInitializing;
   private long mInitStartedMs;
@@ -713,7 +713,16 @@ public enum TtsPlayer
         final int queueMode = i == 0 && !addMusicDelay ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD;
         if (tts.speak(texts[i], queueMode, mParams, ids[i]) != TextToSpeech.SUCCESS)
         {
-          Logger.w(TAG, "Voice submission rejected");
+          Logger.w(TAG, "Voice submission rejected " + ids[i]);
+          if (i > 0 && Config.isInCar())
+          {
+            // A rejected "then" must not stop the turn already accepted by the engine.
+            // Retire only the rejected and unsubmitted suffix. A concurrent callback
+            // may already have accounted for this ID. Earlier parts still own focus.
+            for (int j = i; j < ids.length; ++j)
+              handleStop(ids[j], Completion.ERROR);
+            return true;
+          }
           if (i == 0 && onSpeechFailure != null && Config.isInCar())
           {
             synchronized (mPlaybackLock)
