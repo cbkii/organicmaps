@@ -24,12 +24,25 @@ struct JNIEnv
 };
 namespace jni
 {
-JNIEnv * GetEnv() { static JNIEnv env; return &env; }
-jmethodID GetMethodID(JNIEnv *, jobject, char const * method, char const *) { return method; }
-auto make_global_ref(int obj) { return std::make_shared<jobject>(obj); }
+JNIEnv * GetEnv()
+{
+  static JNIEnv env;
+  return &env;
+}
+jmethodID GetMethodID(JNIEnv *, jobject, char const * method, char const *)
+{
+  return method;
+}
+auto make_global_ref(int obj)
+{
+  return std::make_shared<jobject>(obj);
+}
 }  // namespace jni
 
-enum class MapFileType { Map };
+enum class MapFileType
+{
+  Map
+};
 namespace platform
 {
 struct CountryFile
@@ -41,10 +54,19 @@ struct CountryFile
 }  // namespace platform
 struct Platform
 {
-  enum Status { OK, STORAGE_DISCONNECTED, NOT_ENOUGH_SPACE };
+  enum Status
+  {
+    OK,
+    STORAGE_DISCONNECTED,
+    NOT_ENOUGH_SPACE
+  };
   Status GetWritableStorageStatus(uint64_t) const { return OK; }
 };
-Platform & GetPlatform() { static Platform p; return p; }
+Platform & GetPlatform()
+{
+  static Platform p;
+  return p;
+}
 
 int missing = 1;
 std::vector<std::string> urls{"test"};
@@ -53,7 +75,13 @@ namespace storage
 {
 struct Storage
 {
-  enum class WorldStatus { READY, ERROR_CREATE_FOLDER, ERROR_MOVE_FILE, WAS_MOVED };
+  enum class WorldStatus
+  {
+    READY,
+    ERROR_CREATE_FOLDER,
+    ERROR_MOVE_FILE,
+    WAS_MOVED
+  };
   WorldStatus GetForceDownloadWorlds(std::vector<platform::CountryFile> & files) const
   {
     files.resize(missing);
@@ -68,12 +96,19 @@ struct Downloader
   void EnsureMetaConfigReady(std::function<void()> fn) { waiters.push_back(std::move(fn)); }
   std::vector<std::string> MakeUrlListLegacy(std::string const &) const { return urls; }
 };
-auto GetDownloader() { return std::make_unique<Downloader>(); }
+auto GetDownloader()
+{
+  return std::make_unique<Downloader>();
+}
 }  // namespace storage
 
 struct Framework
 {
-  storage::Storage const & GetStorage() const { static storage::Storage s; return s; }
+  storage::Storage const & GetStorage() const
+  {
+    static storage::Storage s;
+    return s;
+  }
   void ReloadWorldMaps() {}
 } framework;
 Framework * g_framework = &framework;
@@ -81,16 +116,23 @@ int requests = 0;
 bool refuse = false;
 namespace downloader
 {
-enum class DownloadStatus { Completed, InProgress };
+enum class DownloadStatus
+{
+  Completed,
+  InProgress
+};
 struct HttpRequest
 {
   using Callback = std::function<void(HttpRequest &)>;
   Callback finish, update;
-  struct Progress { int m_bytesDownloaded = 3; };
+  struct Progress
+  {
+    int m_bytesDownloaded = 3;
+  };
   Progress GetProgress() const { return {}; }
   DownloadStatus GetStatus() const { return DownloadStatus::Completed; }
-  static HttpRequest * GetFile(std::vector<std::string> const &, std::string const &, int64_t,
-                               Callback done, Callback tick, bool)
+  static HttpRequest * GetFile(std::vector<std::string> const &, std::string const &, int64_t, Callback done,
+                               Callback tick, bool)
   {
     ++requests;
     if (refuse)
@@ -107,11 +149,17 @@ int main()
   auto discover = Java_app_organicmaps_sdk_DownloadResourcesLegacyActivity_nativeGetBytesToDownload;
   auto start = Java_app_organicmaps_sdk_DownloadResourcesLegacyActivity_nativeStartNextFileDownload;
   auto cancel = Java_app_organicmaps_sdk_DownloadResourcesLegacyActivity_nativeCancelCurrentFile;
-  auto drain = [] { auto batch = std::move(waiters); waiters.clear(); for (auto & fn : batch) fn(); };
+  auto drain = []
+  {
+    auto batch = std::move(waiters);
+    waiters.clear();
+    for (auto & fn : batch)
+      fn();
+  };
 
   assert(discover(nullptr, nullptr) == 10);
   start(nullptr, nullptr, 1);
-  missing = 0; // The new Activity finds that the resources are already available.
+  missing = 0;  // The new Activity finds that the resources are already available.
   assert(discover(nullptr, nullptr) == 0);
   drain();
   assert(requests == 0 && finished.empty());

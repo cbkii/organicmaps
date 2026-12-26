@@ -185,10 +185,10 @@ JNIEXPORT jint Java_app_organicmaps_sdk_DownloadResourcesLegacyActivity_nativeSt
     }
     LOG(LINFO, ("Downloading file", fileName));
 
-    g_currentRequest.reset(downloader::HttpRequest::GetFile(
-        urls, storage.GetFilePath(curFile.GetName(), MapFileType::Map),
-        curFile.GetRemoteSize(), std::bind(&DownloadFileFinished, generation, ptr, _1),
-        std::bind(&DownloadFileProgress, generation, ptr, _1), false));
+    g_currentRequest.reset(
+        downloader::HttpRequest::GetFile(urls, storage.GetFilePath(curFile.GetName(), MapFileType::Map),
+                                         curFile.GetRemoteSize(), std::bind(&DownloadFileFinished, generation, ptr, _1),
+                                         std::bind(&DownloadFileProgress, generation, ptr, _1), false));
     if (!g_currentRequest)
     {
       InvalidateDownload();
