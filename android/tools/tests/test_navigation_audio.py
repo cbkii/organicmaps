@@ -22,6 +22,61 @@ def run_probe(files, main):
 
 
 class NavigationAudioTest(unittest.TestCase):
+    def test_offline_pack_never_holds_the_admission_lock_during_extraction(self):
+        source = (SOUND / 'OfflineNavigationVoicePack.java').read_text()
+        fields = source[source.index('  private static final String PACK_ASSET_PATH'):source.index('  public enum Mode')]
+        cache = source[source.index('  public static void prepareForNavigation'):source.index('  private static SharedPreferences preferences')]
+        cleanup = source[source.index('  private static void deleteRecursively'):]
+        run_probe({'Cache.java': '''
+import java.util.*;
+import java.io.*;
+import java.util.zip.*;
+import java.security.*;
+public class Cache {
+  @interface Nullable {}
+  @interface NonNull {}
+  static String TAG="";
+  static class Logger {static void w(Object... args){}}
+  enum Mode { VOICE, OFF, TONE_ALL, TONE_ALERTS }
+  static class Config {static boolean car=false;static boolean isInCar(){return car;}}
+  static Mode mode=Mode.VOICE;
+  static Mode getMode(Context c){return mode;}
+  static class ThreadPool {
+    static Runnable pending;
+    static java.util.concurrent.Executor getStorage(){
+      return r->{if(pending!=null)throw new AssertionError("duplicate worker");pending=r;};
+    }
+  }
+  static class Context {
+    final File dir=new File(System.getProperty("java.class.path"),"test-cache");
+    boolean storage;
+    Context getApplicationContext(){return this;}
+    File getCacheDir(){if(!storage)throw new AssertionError("inline I/O");return dir;}
+    Context getAssets(){return this;}
+    InputStream open(String path)throws IOException {
+      if(Thread.holdsLock(EXTRACTION_LOCK))throw new AssertionError("storage blocks GPS");
+      if(cacheDirectoryAsync(this)!=null)throw new AssertionError("partial cache");
+      return new FileInputStream(new File("''' + (ROOT / 'app/src/inCar/assets').as_posix() + '''",path));
+    }
+  }
+  public static void main(String[] args){
+    Context c=new Context();
+    prepareForNavigation(c);
+    Config.car=true;
+    for(Mode m:Mode.values())if(m!=Mode.VOICE){mode=m;prepareForNavigation(c);}
+    if(ThreadPool.pending!=null)throw new AssertionError("unselected preload");
+    mode=Mode.VOICE;
+    prepareForNavigation(c);
+    if(ThreadPool.pending==null)throw new AssertionError("no preload");
+    if(cacheDirectoryAsync(c)!=null||cacheDirectoryAsync(c)!=null)throw new AssertionError();
+    c.storage=true;
+    ThreadPool.pending.run();
+    c.storage=false;
+    File ready=cacheDirectoryAsync(c);
+    if(ready==null||!isCompleteCache(ready))throw new AssertionError("incomplete warm cache");
+  }
+''' + fields + cache + cleanup}, 'Cache')
+
     def test_focus_to_first_word_and_queue_accounting(self):
         source = (SOUND / 'TtsPlayer.java').read_text()
         start = source.index('  private boolean speakSequence(')

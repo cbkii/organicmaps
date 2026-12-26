@@ -268,6 +268,13 @@ public final class OfflineNavigationVoicePack
     };
   }
 
+  /** Start storage work before the first maneuver, only for the selected offline clip mode. */
+  public static void prepareForNavigation(@NonNull Context context)
+  {
+    if (Config.isInCar() && getMode(context) == Mode.VOICE)
+      cacheDirectoryAsync(context);
+  }
+
   @Nullable
   private static File cacheDirectoryAsync(@NonNull Context context)
   {
@@ -277,6 +284,8 @@ public final class OfflineNavigationVoicePack
 
     synchronized (EXTRACTION_LOCK)
     {
+      if (sCacheDirectory != null)
+        return sCacheDirectory;
       if (sExtractionStarted)
         return null;
       sExtractionStarted = true;
@@ -285,11 +294,19 @@ public final class OfflineNavigationVoicePack
     final Context applicationContext = context.getApplicationContext();
     final Context extractionContext = applicationContext == null ? context : applicationContext;
     ThreadPool.getStorage().execute(() -> {
-      final File extracted = ensureExtracted(extractionContext);
-      synchronized (EXTRACTION_LOCK)
+      // The admission flag already guarantees one worker. Never hold the lock across storage I/O.
+      File extracted = null;
+      try
       {
-        sCacheDirectory = extracted;
-        sExtractionStarted = false;
+        extracted = ensureExtracted(extractionContext);
+      }
+      finally
+      {
+        synchronized (EXTRACTION_LOCK)
+        {
+          sCacheDirectory = extracted;
+          sExtractionStarted = false;
+        }
       }
     });
     return null;
@@ -298,44 +315,41 @@ public final class OfflineNavigationVoicePack
   @Nullable
   private static File ensureExtracted(@NonNull Context context)
   {
-    final File cacheDirectory = new File(context.getCacheDir(), CACHE_DIRECTORY);
+    final File root = context.getCacheDir();
+    if (root == null)
+      return null;
+    final File cacheDirectory = new File(root, CACHE_DIRECTORY);
     if (isCompleteCache(cacheDirectory))
       return cacheDirectory;
 
-    synchronized (EXTRACTION_LOCK)
+    deleteRecursively(cacheDirectory);
+    if (!cacheDirectory.mkdirs() && !cacheDirectory.isDirectory())
     {
-      if (isCompleteCache(cacheDirectory))
-        return cacheDirectory;
+      Logger.w(TAG, "Cannot create offline navigation voice cache");
+      return null;
+    }
 
+    final File archive = new File(cacheDirectory, "pack.zip");
+    try
+    {
+      reconstructArchive(context, archive);
+      extractArchive(archive, cacheDirectory);
+
+      final File marker = new File(cacheDirectory, COMPLETE_MARKER);
+      if (!marker.createNewFile() && !marker.isFile())
+        throw new IOException("Cannot create completion marker");
+      return cacheDirectory;
+    }
+    catch (IOException | GeneralSecurityException e)
+    {
+      Logger.w(TAG, "Cannot prepare offline navigation voice pack", e);
       deleteRecursively(cacheDirectory);
-      if (!cacheDirectory.mkdirs() && !cacheDirectory.isDirectory())
-      {
-        Logger.w(TAG, "Cannot create offline navigation voice cache");
-        return null;
-      }
-
-      final File archive = new File(cacheDirectory, "pack.zip");
-      try
-      {
-        reconstructArchive(context, archive);
-        extractArchive(archive, cacheDirectory);
-
-        final File marker = new File(cacheDirectory, COMPLETE_MARKER);
-        if (!marker.createNewFile() && !marker.isFile())
-          throw new IOException("Cannot create completion marker");
-        return cacheDirectory;
-      }
-      catch (IOException | GeneralSecurityException e)
-      {
-        Logger.w(TAG, "Cannot prepare offline navigation voice pack", e);
-        deleteRecursively(cacheDirectory);
-        return null;
-      }
-      finally
-      {
-        if (archive.exists() && !archive.delete())
-          Logger.w(TAG, "Cannot delete reconstructed voice archive");
-      }
+      return null;
+    }
+    finally
+    {
+      if (archive.exists() && !archive.delete())
+        Logger.w(TAG, "Cannot delete reconstructed voice archive");
     }
   }
 

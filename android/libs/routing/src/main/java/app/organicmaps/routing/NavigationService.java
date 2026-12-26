@@ -284,6 +284,7 @@ public class NavigationService extends Service implements LocationListener
     {
       mPreparedSpeech = true;
       TtsPlayer.INSTANCE.prepareForNavigation(this);
+      OfflineNavigationVoicePack.prepareForNavigation(this);
       if (Config.isInCar())
         Logger.i(TAG, "Navigation voice " + TtsPlayer.getState());
     }
