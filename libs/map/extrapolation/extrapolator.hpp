@@ -4,7 +4,6 @@
 
 #include <cstdint>
 #include <functional>
-#include <limits>
 #include <mutex>
 
 namespace extrapolation
@@ -24,13 +23,10 @@ bool AreCoordsGoodForExtrapolation(location::GpsInfo const & info1, location::Gp
 /// - OnLocationUpdate() should be called from gui thread when new data from gps is available.
 /// - When OnLocationUpdate() was called twice so that AreCoordsGoodForExtrapolation()
 ///   returns true, extrapolation for this two location will be launched.
-/// - That means all obsolete extrapolation calls in background thread will be canceled by
-///   incrementing |m_locationUpdateMinValid|.
-/// - Several new extrapolations based on two previous locations will be generated.
+/// - Each provider update and Reset invalidate pending work, including queued GUI deliveries.
+/// - Only a usable pair in extrapolation mode schedules any additional display ticks.
 class Extrapolator
 {
-  static uint64_t constexpr kExtrapolationCounterUndefined = std::numeric_limits<uint64_t>::max();
-
 public:
   using ExtrapolatedLocationUpdateFn = std::function<void(location::GpsInfo const &)>;
 
@@ -41,7 +37,7 @@ public:
   // extrapolated. So if the last location was obtained from GPS at time X the next location
   // will be emulated by Extrapolator at time X + kExtrapolationPeriodMs.
   // Then X + 2 * kExtrapolationPeriodMs and so on till
-  // X + n * kExtrapolationPeriodMs <= kMaxExtrapolationTimeMs.
+  // X + n * kExtrapolationPeriodMs < kMaxExtrapolationTimeMs.
   static uint64_t constexpr kExtrapolationPeriodMs = 200;
 
   /// \param update is a function which is called with params according to extrapolated position.
@@ -55,26 +51,13 @@ public:
   void Reset();
 
 private:
-  /// \returns true if there's enough information for extrapolation and extrapolation is enabled.
-  /// \note This method should be called only when |m_mutex| is locked.
-  bool DoesExtrapolationWork() const;
-  void ExtrapolatedLocationUpdate(uint64_t locationUpdateCounter);
-  void RunTaskOnBackgroundThread(bool delayed);
+  void ExtrapolatedLocationUpdate(uint64_t generation, uint64_t elapsedMs);
 
   bool m_isEnabled;
-
   std::mutex m_mutex;
   ExtrapolatedLocationUpdateFn m_extrapolatedLocationUpdate;
   location::GpsInfo m_lastGpsInfo;
   location::GpsInfo m_beforeLastGpsInfo;
-  uint64_t m_consecutiveRuns = kExtrapolationCounterUndefined;
-  // Number of calls of Extrapolator::OnLocationUpdate(). |m_locationUpdateCounter|
-  // therefore reflects generations of extrapolations; the next provider location is
-  // the next generation.
-  uint64_t m_locationUpdateCounter = 0;
-  // If |m_locationUpdateCounter| < |m_locationUpdateMinValid| when
-  // ExtrapolatedLocationUpdate() is called (on background thread),
-  // ExtrapolatedLocationUpdate() cancels its execution.
-  uint64_t m_locationUpdateMinValid = 0;
+  uint64_t m_generation = 0;
 };
 }  // namespace extrapolation

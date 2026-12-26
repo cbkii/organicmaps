@@ -8,8 +8,6 @@
 #include "base/math.hpp"
 
 #include <chrono>
-#include <memory>
-#include <utility>
 
 namespace
 {
@@ -120,22 +118,19 @@ bool AreCoordsGoodForExtrapolation(location::GpsInfo const & info1, location::Gp
 Extrapolator::Extrapolator(ExtrapolatedLocationUpdateFn const & update)
   : m_isEnabled(false)
   , m_extrapolatedLocationUpdate(update)
-{
-  RunTaskOnBackgroundThread(false /* delayed */);
-}
+{}
 
 void Extrapolator::OnLocationUpdate(location::GpsInfo const & gpsInfo)
 {
+  uint64_t generation;
   {
     std::lock_guard<std::mutex> guard(m_mutex);
     m_beforeLastGpsInfo = m_lastGpsInfo;
     m_lastGpsInfo = gpsInfo;
-    m_consecutiveRuns = 0;
-    // Canceling all background tasks which are put to the queue before the task run in this method.
-    ++m_locationUpdateCounter;
-    m_locationUpdateMinValid = m_locationUpdateCounter;
+    generation = ++m_generation;
   }
-  RunTaskOnBackgroundThread(false /* delayed */);
+  GetPlatform().RunTask(Platform::Thread::Background,
+                        [this, generation] { ExtrapolatedLocationUpdate(generation, 0); });
 }
 
 void Extrapolator::Reset()
@@ -143,8 +138,7 @@ void Extrapolator::Reset()
   std::lock_guard<std::mutex> guard(m_mutex);
   m_lastGpsInfo = {};
   m_beforeLastGpsInfo = {};
-  m_consecutiveRuns = kExtrapolationCounterUndefined;
-  m_locationUpdateMinValid = ++m_locationUpdateCounter;
+  ++m_generation;
 }
 
 void Extrapolator::Enable(bool enabled)
@@ -153,74 +147,38 @@ void Extrapolator::Enable(bool enabled)
   m_isEnabled = enabled;
 }
 
-void Extrapolator::ExtrapolatedLocationUpdate(uint64_t locationUpdateCounter)
+void Extrapolator::ExtrapolatedLocationUpdate(uint64_t generation, uint64_t elapsedMs)
 {
   location::GpsInfo gpsInfo;
+  bool const predicted = elapsedMs != 0;
+  bool continuePrediction;
   {
     std::lock_guard<std::mutex> guard(m_mutex);
-    // Canceling all calls of the method which were activated before |m_locationUpdateMinValid|.
-    if (locationUpdateCounter < m_locationUpdateMinValid)
+    if (generation != m_generation || !m_lastGpsInfo.IsValid() || (predicted && !m_isEnabled))
       return;
 
-    uint64_t const extrapolationTimeMs = kExtrapolationPeriodMs * m_consecutiveRuns;
-    if (extrapolationTimeMs < kMaxExtrapolationTimeMs && m_lastGpsInfo.IsValid())
+    // Validate the pair once. Any replacement of either fix invalidates this generation.
+    continuePrediction =
+        m_isEnabled && (predicted || AreCoordsGoodForExtrapolation(m_beforeLastGpsInfo, m_lastGpsInfo));
+    gpsInfo = predicted ? LinearExtrapolation(m_beforeLastGpsInfo, m_lastGpsInfo, elapsedMs) : m_lastGpsInfo;
+  }
+
+  GetPlatform().RunTask(Platform::Thread::Gui, [this, gpsInfo, generation, predicted]
+  {
     {
-      if (DoesExtrapolationWork())
-        gpsInfo = LinearExtrapolation(m_beforeLastGpsInfo, m_lastGpsInfo, extrapolationTimeMs);
-      else
-        gpsInfo = m_lastGpsInfo;
+      std::lock_guard<std::mutex> guard(m_mutex);
+      if (generation != m_generation || (predicted && !m_isEnabled))
+        return;
     }
-  }
+    m_extrapolatedLocationUpdate(gpsInfo);
+  });
 
-  if (gpsInfo.IsValid())
-  {
-    GetPlatform().RunTask(Platform::Thread::Gui, [this, gpsInfo, locationUpdateCounter]()
-    {
-      {
-        std::lock_guard<std::mutex> guard(m_mutex);
-        if (locationUpdateCounter < m_locationUpdateMinValid)
-          return;
-      }
-      m_extrapolatedLocationUpdate(gpsInfo);
-    });
-  }
-
-  {
-    std::lock_guard<std::mutex> guard(m_mutex);
-    if (m_consecutiveRuns != kExtrapolationCounterUndefined)
-      ++m_consecutiveRuns;
-  }
-
-  // Calling ExtrapolatedLocationUpdate() in |kExtrapolationPeriodMs| milliseconds.
-  RunTaskOnBackgroundThread(true /* delayed */);
-}
-
-void Extrapolator::RunTaskOnBackgroundThread(bool delayed)
-{
-  uint64_t locationUpdateCounter = 0;
-  {
-    std::lock_guard<std::mutex> guard(m_mutex);
-    locationUpdateCounter = m_locationUpdateCounter;
-  }
-
-  if (delayed)
+  uint64_t const nextMs = elapsedMs + kExtrapolationPeriodMs;
+  if (continuePrediction && nextMs < kMaxExtrapolationTimeMs)
   {
     auto constexpr period = std::chrono::milliseconds(kExtrapolationPeriodMs);
     GetPlatform().RunDelayedTask(Platform::Thread::Background, period,
-                                 [this, locationUpdateCounter] { ExtrapolatedLocationUpdate(locationUpdateCounter); });
+                                 [this, generation, nextMs] { ExtrapolatedLocationUpdate(generation, nextMs); });
   }
-  else
-  {
-    GetPlatform().RunTask(Platform::Thread::Background,
-                          [this, locationUpdateCounter] { ExtrapolatedLocationUpdate(locationUpdateCounter); });
-  }
-}
-
-bool Extrapolator::DoesExtrapolationWork() const
-{
-  if (!m_isEnabled || m_consecutiveRuns == kExtrapolationCounterUndefined)
-    return false;
-
-  return AreCoordsGoodForExtrapolation(m_beforeLastGpsInfo, m_lastGpsInfo);
 }
 }  // namespace extrapolation

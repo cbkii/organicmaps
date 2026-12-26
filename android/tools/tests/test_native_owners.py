@@ -46,6 +46,45 @@ class NativeOwnersTest(unittest.TestCase):
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(content)
 
+    def test_extrapolator_stops_at_horizon_and_emits_each_free_driving_fix_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.boundaries(root)
+            with (root / 'base/assert.hpp').open('a') as out:
+                out.write('#define CHECK_NOT_EQUAL(x,y,...) assert((x)!=(y))\n')
+            (root / 'base/logging.hpp').touch()
+            (root / 'platform').mkdir()
+            (root / 'platform/platform.hpp').write_text('''#pragma once
+#include <cassert>
+#include <chrono>
+#include <deque>
+#include <functional>
+struct Platform {
+  enum class Thread { Gui, Background };
+  std::deque<std::function<void()>> queue;
+  unsigned delays=0;
+  void RunTask(Thread, std::function<void()> fn) { queue.push_back(fn); }
+  void RunDelayedTask(Thread thread, std::chrono::milliseconds delay, std::function<void()> fn) {
+    assert(thread==Thread::Background && delay.count()==200);
+    ++delays;
+    queue.push_back(fn);
+  }
+  void Step() {
+    assert(!queue.empty());
+    auto fn=queue.front();
+    queue.pop_front();
+    fn();
+  }
+  void Drain() {
+    unsigned budget=40;
+    while (!queue.empty()) { assert(budget--); Step(); }
+  }
+};
+inline Platform & GetPlatform() { static Platform platform; return platform; }
+''')
+            self.build(root, [SUPPORT / 'extrapolator_owner.cpp', ROOT / 'libs/map/extrapolation/extrapolator.cpp',
+                              ROOT / 'libs/geometry/distance_on_sphere.cpp'], ['-O2', '-ffast-math'])
+
     def test_world_resource_download_replacement_and_cancel(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
