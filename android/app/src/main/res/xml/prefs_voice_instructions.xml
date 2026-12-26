@@ -5,6 +5,7 @@
 
   <SwitchPreferenceCompat
       android:key="@string/pref_tts_enabled"
+      android:persistent="false"
       android:title="@string/pref_tts_enable_title" />
   <SwitchPreferenceCompat
       android:key="@string/pref_tts_street_names"
@@ -28,6 +29,11 @@
       app:isPreferenceVisible="false"
       tools:isPreferenceVisible="true"
       android:title="@string/pref_tts_test_voice_title" />
+  <Preference
+      android:key="@string/pref_in_car_test_tone"
+      android:persistent="false"
+      app:isPreferenceVisible="false"
+      android:title="@string/in_car_test_tone" />
   <Preference
       android:key="@string/pref_tts_open_system_settings"
       android:title="@string/pref_tts_open_system_settings" />

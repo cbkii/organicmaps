@@ -36,7 +36,7 @@ public class Speech {
     static boolean isInCar(){return car;}
     static class TTS { static boolean isEnabled(){ return true; } }
   }
-  static class Logger {static void w(Object...args){} static void d(Object...args){}}
+  static class Logger {static void w(Object...args){} static void d(Object...args){} static void i(Object...args){}}
   static class AudioFocusManager {
     boolean granted=true;
     int queries;
@@ -47,6 +47,7 @@ public class Speech {
     static final int QUEUE_FLUSH=0, QUEUE_ADD=1, SUCCESS=0;
     List<String> calls=new ArrayList<>();
     int speak(String text,int mode,Object params,String id){
+      if(!id.matches("[0-9]+:[0-9]+"))throw new AssertionError("prompt leaked in id");
       calls.add(text+mode);return SUCCESS;
     }
     int playSilentUtterance(long duration,int mode,String id){calls.add("silent"+mode);return SUCCESS;}
@@ -101,7 +102,7 @@ public class Speech {
               public static boolean isInCar(){return true;}
             }''',
             'app/organicmaps/sdk/util/log/Logger.java': '''package app.organicmaps.sdk.util.log;
-              public class Logger {public static void w(Object...args){}}''',
+              public class Logger {public static void w(Object...args){} public static void i(Object...args){}}''',
             'android/media/MediaPlayer.java': '''package android.media;
               import java.util.function.Consumer;
               public class MediaPlayer {
@@ -213,3 +214,112 @@ public class Recovery {
 }
 '''
         }, 'app.organicmaps.sdk.sound.Recovery')
+
+    def test_voice_action_is_explicit_even_if_engine_changes(self):
+        src = (ROOT / 'app/src/main/java/app/organicmaps/widget/menu/NavMenu.java').read_text()
+        action = src[src.index('  private void applyVoiceAction('):src.index('  private void onStopClicked()')]
+        src = (SOUND / 'TtsPlayer.java').read_text()
+        state = src[src.index('  public enum State'):src.index('  TtsPlayer()')]
+        run_probe({'Menu.java': '''
+public class Menu {
+  @interface NonNull {}
+  static class TtsPlayer {
+''' + state + '''
+    static State live;
+    static Boolean enabled;
+    static State getState(){return live;}
+    static void setEnabled(boolean value){enabled=value;}
+  }
+  Menu mNavMenuListener=this;
+  int settings;
+  void onTtsVoiceSettingsClicked(){settings++;}
+''' + action + '''
+  public static void main(String[] args){
+    for(var shown:TtsPlayer.State.values()){
+      for(var now:TtsPlayer.State.values()){
+        Menu m=new Menu();
+        TtsPlayer.live=now;
+        TtsPlayer.enabled=null;
+        m.applyVoiceAction(shown);
+        if(shown.isReady() && now.isReady()){
+          if(TtsPlayer.enabled!=(shown==TtsPlayer.State.READY_OFF)||m.settings!=0)
+            throw new AssertionError("stale action reversed voice intent");
+        }else if(m.settings!=1||TtsPlayer.enabled!=null)throw new AssertionError("missing voice recovery");
+      }
+    }
+  }
+}
+'''}, 'Menu')
+
+    def test_parked_test_requires_explicit_enable_and_waits_for_engine(self):
+        src = (ROOT / 'app/src/main/java/app/organicmaps/settings/VoiceInstructionsSettingsFragment.java').read_text()
+        controls = src[src.index('  private void showVoiceControls('):src.index('  private void updateTts()')]
+        listener = src[src.index('  public void onResume()'):src.index('  @Override\n  public void onStop()')]
+        click = src.split('mTtsVoiceTest.setOnPreferenceClickListener(pref -> {', 1)[1].split('\n    });', 1)[0]
+        src = (SOUND / 'TtsPlayer.java').read_text()
+        state = src[src.index('  public enum State'):src.index('  TtsPlayer()')]
+        run_probe({'Settings.java': '''
+import java.util.List;
+class Fragment {public void onResume(){}}
+public class Settings extends Fragment {
+  static class TtsPlayer {
+''' + state + '''
+    static TtsPlayer INSTANCE=new TtsPlayer();
+    static State state=State.UNAVAILABLE;
+    static Runnable listener;
+    static int spoken,binds;
+    static State getState(){return state;}
+    static boolean isEnabled(){return state==State.READY_ON;}
+    static void setEnabled(boolean value){state=value?State.READY_ON:State.READY_OFF;}
+    static void removeStateChangedListener(Runnable r){if(listener==r)listener=null;}
+    static void addStateChangedListener(Runnable r){if(listener!=null)throw new AssertionError();listener=r;}
+    void prepareForNavigation(Object context){binds++;state=State.INITIALIZING;}
+    void playTurnNotifications(String[] text){if(!isEnabled())throw new AssertionError();spoken++;}
+  }
+  static class BuildConfig {static boolean IS_IN_CAR=true;}
+  static class R {static class string {
+    static int prefs_languages_information=1,prefs_languages_information_off=2,in_car_navigation_voice_test=3,
+        pref_tts_test_voice_title=4,pref_tts_playing_test_voice=5;
+  }}
+  static class Widget {
+    boolean visible,checked;int title;
+    void setTitle(int t){title=t;}
+    void setChecked(boolean b){checked=b;}
+    void setVisible(boolean b){visible=b;}
+  }
+  static class Utils {static void showSnackbar(Object v,int id){}}
+  int getString(int id){return id;}
+  void updateGoogleTtsInfoSummary(int id){}
+  Object requireContext(){return this;}
+  Object view;
+  Widget mTtsPrefLanguages=new Widget(),mTtsPrefStreetNames=new Widget(),mTtsVolume=new Widget(),
+         mTtsVoiceTest=new Widget(),mTtsPrefEnabled=new Widget();
+  List<String> mTtsTestStringArray=List.of("test");
+  int mTestStringIndex;
+  boolean mTestEnablesVoice;
+  Runnable mVoiceReady=this::onVoiceReady;
+  void updateTts(){
+    if(TtsPlayer.listener!=null)TtsPlayer.listener.run();
+    showVoiceControls(TtsPlayer.isEnabled());
+  }
+''' + controls + listener + '''
+  boolean click(){
+''' + click + '''
+  }
+  public static void main(String[] args){
+    Settings s=new Settings();
+    s.onResume();
+    if(s.click()||TtsPlayer.binds!=1||TtsPlayer.listener==null)throw new AssertionError("early test");
+    TtsPlayer.state=TtsPlayer.State.READY_OFF;
+    TtsPlayer.listener.run();
+    if(TtsPlayer.listener!=null||!s.mTtsVoiceTest.visible||s.mTtsVoiceTest.title!=3||TtsPlayer.isEnabled())
+      throw new AssertionError("settings lost mute or failed to recover after bind");
+    if(!s.click()||!s.mTtsPrefEnabled.checked||s.mTtsVoiceTest.title!=4||TtsPlayer.spoken!=1)
+      throw new AssertionError("explicit test did not enable speech");
+    TtsPlayer.setEnabled(false);
+    if(s.click()||TtsPlayer.isEnabled()||TtsPlayer.spoken!=1)throw new AssertionError("stale test unmuted");
+    s.onResume();
+    if(TtsPlayer.binds!=1)throw new AssertionError("healthy engine rebound");
+  }
+}
+'''}, 'Settings')

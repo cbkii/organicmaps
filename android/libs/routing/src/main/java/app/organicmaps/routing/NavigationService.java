@@ -283,6 +283,8 @@ public class NavigationService extends Service implements LocationListener
     {
       mPreparedSpeech = true;
       TtsPlayer.INSTANCE.prepareForNavigation(this);
+      if (Config.isInCar())
+        Logger.i(TAG, "Navigation voice " + TtsPlayer.getState());
     }
 
     final LocationHelper locationHelper = sOrganicMaps.getLocationHelper();
@@ -429,6 +431,8 @@ public class NavigationService extends Service implements LocationListener
 
     if (OfflineNavigationVoicePack.hasNotifications(turnNotifications) && ttsState == TtsPlayer.State.READY_ON)
     {
+      if (Config.isInCar())
+        Logger.i(TAG, "Navigation speech requested");
       TtsPlayer.INSTANCE.playTurnNotifications(turnNotifications);
     }
     else
@@ -438,7 +442,7 @@ public class NavigationService extends Service implements LocationListener
       {
         playedTtsFallback = playFallback(fallbackMode, notification, routingInfo, gpsSignalEvent);
         if (playedTtsFallback)
-          Logger.d(TAG, "Played navigation fallback; mode=" + fallbackMode + ", state=" + ttsState);
+          Logger.i(TAG, "Navigation fallback queued " + ttsState);
       }
     }
 

@@ -218,6 +218,8 @@ public class MediaPlayerWrapper
         }
       }
       mPlayer.start();
+      if (mCueFocus != null)
+        Logger.i(TAG, "Navigation cue started");
     }
     catch (RuntimeException e)
     {
@@ -237,6 +239,8 @@ public class MediaPlayerWrapper
 
   private void onCompletion(@NonNull MediaPlayer unused)
   {
+    if (mCueFocus != null)
+      Logger.i(TAG, "Navigation cue completed");
     clearPlaybackState();
     if (mSequenceKey != null && playNextQueuedFile())
       return;

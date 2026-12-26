@@ -70,13 +70,13 @@ public enum TtsPlayer
     {
       if (!isUtteranceForGeneration(utteranceId, mUtteranceGeneration.get()))
         return;
-      Logger.d(TAG, "TTS Utterance started: " + utteranceId);
+      Logger.i(TAG, "Voice started " + utteranceId);
     }
 
     @Override
     public void onDone(@NonNull String utteranceId)
     {
-      handleStop(utteranceId);
+      handleStop(utteranceId, true);
     }
 
     @Override
@@ -97,16 +97,17 @@ public enum TtsPlayer
       if (!isUtteranceForGeneration(utteranceId, mUtteranceGeneration.get()))
         return;
       Logger.w(TAG, "TTS Utterance error: " + utteranceId + ", code: " + errorCode);
-      handleStop(utteranceId);
+      handleStop(utteranceId, false);
     }
 
-    private void handleStop(@NonNull String utteranceId)
+    private void handleStop(@NonNull String utteranceId, boolean completed)
     {
       synchronized (mPlaybackLock)
       {
         if (!isUtteranceForGeneration(utteranceId, mUtteranceGeneration.get()))
           return;
-        Logger.d(TAG, "TTS Utterance stopped: " + utteranceId);
+        if (completed)
+          Logger.i(TAG, "Voice finished " + utteranceId);
         if (mTtsQueueSize.decrementAndGet() <= 0)
         {
           mTtsQueueSize.set(0);
@@ -256,7 +257,7 @@ public enum TtsPlayer
       setEnabled(false);
   }
 
-  /** Called once per navigation service, after foreground admission and before the first location. */
+  /** Retry a stale bind at foreground navigation admission or on opening voice settings. */
   public void prepareForNavigation(@NonNull Context context)
   {
     if (!Config.isInCar() || isReady())
@@ -386,6 +387,8 @@ public enum TtsPlayer
     }
 
     mInitializing = false;
+    if (Config.isInCar())
+      Logger.i(TAG, "Voice initialized " + getState());
     if (mReloadTriggered && sOnReloadCallback != null)
     {
       sOnReloadCallback.run();
@@ -649,13 +652,15 @@ public enum TtsPlayer
         return false;
       }
 
+      if (Config.isInCar())
+        Logger.i(TAG, "Voice submitting " + utteranceGeneration);
       for (int i = 0; i < texts.length; ++i)
       {
         final int queueMode = i == 0 && !addMusicDelay ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD;
-        if (tts.speak(texts[i], queueMode, mParams, makeUtteranceId(utteranceGeneration, texts[i]))
+        if (tts.speak(texts[i], queueMode, mParams, makeUtteranceId(utteranceGeneration, Integer.toString(i)))
             != TextToSpeech.SUCCESS)
         {
-          Logger.d(TAG, "Failed to speak text: " + texts[i]);
+          Logger.w(TAG, "Voice submission rejected");
           return false;
         }
       }
@@ -706,7 +711,11 @@ public enum TtsPlayer
     Config.TTS.setEnabled(enabled);
     updateTurnNotifications(enabled);
     if (wasEnabled != enabled)
+    {
+      if (Config.isInCar())
+        Logger.i(TAG, "Voice enabled " + enabled);
       notifyStateChanged();
+    }
   }
 
   private static void updateTurnNotifications(boolean enabled)

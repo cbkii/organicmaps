@@ -165,18 +165,36 @@ public class NavMenu implements DefaultLifecycleObserver
   {
     if (mActivity instanceof app.organicmaps.MwmActivity map)
       map.cancelInCarNavigationCountdown();
+    final TtsPlayer.State voice = TtsPlayer.getState();
+    final int voiceAction = switch (voice)
+    {
+      case READY_OFF -> R.string.in_car_navigation_voice_on;
+      case READY_ON -> R.string.in_car_navigation_voice_off;
+      default -> R.string.pref_tts_enable_title;
+    };
     InCarActionMenu.show(
         anchor,
-        Arrays.asList(mActivity.getString(R.string.in_car_navigation_voice),
-                      mActivity.getString(R.string.in_car_navigation_add_stop), mActivity.getString(R.string.settings)),
+        Arrays.asList(mActivity.getString(voiceAction), mActivity.getString(R.string.in_car_navigation_add_stop),
+                      mActivity.getString(R.string.settings)),
         position -> {
           if (position == 0)
-            onTtsClicked();
+            applyVoiceAction(voice);
           else if (position == 1 && mActivity instanceof app.organicmaps.MwmActivity map)
             map.addInCarNavigationStop();
           else if (position == 2)
             onSettingsClicked();
         });
+  }
+
+  private void applyVoiceAction(@NonNull TtsPlayer.State displayed)
+  {
+    // A late engine callback must never turn a displayed enable action into a mute.
+    if (!displayed.isReady() || !TtsPlayer.getState().isReady())
+    {
+      mNavMenuListener.onTtsVoiceSettingsClicked();
+      return;
+    }
+    TtsPlayer.setEnabled(displayed == TtsPlayer.State.READY_OFF);
   }
 
   private void onStopClicked()

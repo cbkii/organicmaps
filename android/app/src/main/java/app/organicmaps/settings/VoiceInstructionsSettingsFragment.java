@@ -22,10 +22,12 @@ import androidx.preference.ListPreference;
 import androidx.preference.Preference;
 import androidx.preference.SeekBarPreference;
 import androidx.preference.TwoStatePreference;
+import app.organicmaps.BuildConfig;
 import app.organicmaps.R;
 import app.organicmaps.sdk.Framework;
 import app.organicmaps.sdk.settings.SpeedCameraMode;
 import app.organicmaps.sdk.sound.LanguageData;
+import app.organicmaps.sdk.sound.MediaPlayerWrapper;
 import app.organicmaps.sdk.sound.TtsPlayer;
 import app.organicmaps.sdk.util.Config;
 import app.organicmaps.util.UiUtils;
@@ -62,6 +64,10 @@ public class VoiceInstructionsSettingsFragment extends BaseXmlSettingsFragment
 
   private List<String> mTtsTestStringArray;
   private int mTestStringIndex;
+  @Nullable
+  private MediaPlayerWrapper mTestPlayer;
+  private boolean mTestEnablesVoice;
+  private final Runnable mVoiceReady = this::onVoiceReady;
 
   @NonNull
   private final Map<String, LanguageData> mLanguages = new HashMap<>();
@@ -82,27 +88,15 @@ public class VoiceInstructionsSettingsFragment extends BaseXmlSettingsFragment
     if (!set)
     {
       TtsPlayer.setEnabled(false);
-      mTtsPrefLanguages.setVisible(false);
-      mTtsPrefStreetNames.setVisible(false);
-      mTtsVolume.setVisible(false);
-      updateGoogleTtsInfoSummary(R.string.prefs_languages_information_off);
-      mTtsVoiceTest.setVisible(false);
+      showVoiceControls(false);
       return true;
     }
 
-    updateGoogleTtsInfoSummary(R.string.prefs_languages_information);
-    mTtsPrefLanguages.setVisible(true);
-    mTtsPrefStreetNames.setVisible(true);
-    mTtsVolume.setVisible(true);
-    mTtsVoiceTest.setVisible(true);
-
-    if (mCurrentLanguage != null && mCurrentLanguage.downloaded)
-    {
-      setLanguage(mCurrentLanguage);
-      return true;
-    }
-
-    return false;
+    if (mCurrentLanguage == null || !mCurrentLanguage.downloaded || !TtsPlayer.getState().isReady())
+      return false;
+    TtsPlayer.setEnabled(true);
+    showVoiceControls(true);
+    return true;
   };
 
   private final Preference.OnPreferenceChangeListener mLangListener = (preference, newValue) ->
@@ -165,9 +159,30 @@ public class VoiceInstructionsSettingsFragment extends BaseXmlSettingsFragment
       }
     });
 
+    if (BuildConfig.IS_IN_CAR)
+    {
+      final Preference tone = getPreference(getString(R.string.pref_in_car_test_tone));
+      tone.setVisible(true);
+      tone.setOnPreferenceClickListener(pref -> {
+        if (mTestPlayer == null)
+          mTestPlayer = new MediaPlayerWrapper(requireContext());
+        mTestPlayer.playback(R.raw.in_car_tts_fallback);
+        return true;
+      });
+    }
+
     mTtsVoiceTest = getPreference(getString(R.string.pref_tts_test_voice));
     mTtsVoiceTest.setOnPreferenceClickListener(pref -> {
-      if (mTtsTestStringArray == null)
+      if (mTtsTestStringArray == null || mTtsTestStringArray.isEmpty() || !TtsPlayer.getState().isReady())
+        return false;
+      // Only the explicitly labelled action can clear a persisted mute.
+      if (mTestEnablesVoice)
+      {
+        TtsPlayer.setEnabled(true);
+        mTtsPrefEnabled.setChecked(true);
+        showVoiceControls(true);
+      }
+      if (!TtsPlayer.isEnabled())
         return false;
 
       Utils.showSnackbar(view, getString(R.string.pref_tts_playing_test_voice));
@@ -181,26 +196,54 @@ public class VoiceInstructionsSettingsFragment extends BaseXmlSettingsFragment
     TtsPlayer.sOnReloadCallback = () ->
     {
       Toast.makeText(requireContext(), "TTS engine reloaded", Toast.LENGTH_SHORT).show();
-      updateTts();
+      onVoiceReady();
     };
 
     initVolume();
     initTtsLangInfoLink();
     initSpeedCamerasPrefs();
-    updateTts();
   }
 
   @Override
   public void onResume()
   {
     super.onResume();
-
+    TtsPlayer.removeStateChangedListener(mVoiceReady);
+    if (BuildConfig.IS_IN_CAR)
+    {
+      final TtsPlayer.State state = TtsPlayer.getState();
+      if (state == TtsPlayer.State.UNAVAILABLE || state == TtsPlayer.State.INITIALIZING)
+        TtsPlayer.INSTANCE.prepareForNavigation(requireContext());
+      if (TtsPlayer.getState() == TtsPlayer.State.INITIALIZING)
+        TtsPlayer.addStateChangedListener(mVoiceReady);
+    }
     updateTts();
+  }
+
+  private void onVoiceReady()
+  {
+    if (TtsPlayer.getState() == TtsPlayer.State.INITIALIZING)
+      return;
+    // refreshLanguages itself notifies listeners. Unsubscribe before probing.
+    TtsPlayer.removeStateChangedListener(mVoiceReady);
+    updateTts();
+  }
+
+  @Override
+  public void onStop()
+  {
+    if (mTestPlayer != null)
+    {
+      mTestPlayer.release();
+      mTestPlayer = null;
+    }
+    super.onStop();
   }
 
   @Override
   public void onDestroyView()
   {
+    TtsPlayer.removeStateChangedListener(mVoiceReady);
     TtsPlayer.sOnReloadCallback = null;
     super.onDestroyView();
   }
@@ -223,18 +266,31 @@ public class VoiceInstructionsSettingsFragment extends BaseXmlSettingsFragment
 
   private void setLanguage(@NonNull LanguageData lang)
   {
-    TtsPlayer.setEnabled(true);
-    TtsPlayer.INSTANCE.setLanguage(lang);
-    mTtsPrefLanguages.setSummary(lang.name);
-
+    if (TtsPlayer.INSTANCE.setLanguage(lang))
+      TtsPlayer.setEnabled(true);
     updateTts();
+  }
+
+  private void showVoiceControls(boolean enabled)
+  {
+    updateGoogleTtsInfoSummary(enabled ? R.string.prefs_languages_information
+                                       : R.string.prefs_languages_information_off);
+    mTtsPrefLanguages.setVisible(enabled || !TtsPlayer.getState().isReady());
+    mTtsPrefStreetNames.setVisible(enabled);
+    mTtsVolume.setVisible(enabled);
+    mTestEnablesVoice = BuildConfig.IS_IN_CAR && !enabled && TtsPlayer.getState() == TtsPlayer.State.READY_OFF;
+    mTtsVoiceTest.setTitle(mTestEnablesVoice ? R.string.in_car_navigation_voice_test
+                                             : R.string.pref_tts_test_voice_title);
+    mTtsVoiceTest.setVisible(enabled || mTestEnablesVoice);
   }
 
   private void updateTts()
   {
     enableListeners(false);
 
-    final List<LanguageData> languages = TtsPlayer.INSTANCE.refreshLanguages();
+    final List<LanguageData> languages = BuildConfig.IS_IN_CAR && TtsPlayer.getState() == TtsPlayer.State.INITIALIZING
+                                           ? Collections.emptyList()
+                                           : TtsPlayer.INSTANCE.refreshLanguages();
     mLanguages.clear();
     mCurrentLanguage = null;
     mTtsTestStringArray = null;
@@ -258,10 +314,6 @@ public class VoiceInstructionsSettingsFragment extends BaseXmlSettingsFragment
     mTtsPrefEnabled.setEnabled(true);
     mTtsPrefEnabled.setSummary(null);
 
-    final boolean enabled = TtsPlayer.isEnabled();
-    updateGoogleTtsInfoSummary(enabled ? R.string.prefs_languages_information
-                                       : R.string.prefs_languages_information_off);
-
     final CharSequence[] entries = new CharSequence[languages.size()];
     final CharSequence[] values = new CharSequence[languages.size()];
     for (int i = 0; i < languages.size(); i++)
@@ -277,14 +329,11 @@ public class VoiceInstructionsSettingsFragment extends BaseXmlSettingsFragment
     mTtsPrefLanguages.setEntryValues(values);
 
     mCurrentLanguage = TtsPlayer.getSelectedLanguage(languages);
-    final boolean available = (mCurrentLanguage != null && mCurrentLanguage.downloaded);
+    final boolean available = mCurrentLanguage != null && mCurrentLanguage.downloaded && TtsPlayer.getState().isReady();
     mTtsPrefEnabled.setChecked(available && TtsPlayer.isEnabled());
-    mTtsPrefLanguages.setVisible(available && TtsPlayer.isEnabled());
+    showVoiceControls(available && TtsPlayer.isEnabled());
     mTtsPrefLanguages.setSummary(available ? mCurrentLanguage.name : null);
     mTtsPrefLanguages.setValue(available ? mCurrentLanguage.internalCode : null);
-    mTtsPrefStreetNames.setVisible(enabled && available && TtsPlayer.isEnabled());
-    mTtsVolume.setVisible(enabled && available && TtsPlayer.isEnabled());
-    mTtsVoiceTest.setVisible(enabled && available && TtsPlayer.isEnabled());
 
     if (available)
     {
