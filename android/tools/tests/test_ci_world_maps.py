@@ -55,48 +55,38 @@ class PreparedMapSmokeTest(unittest.TestCase):
                 worlds.require_emulator(worlds.PACKAGE)
             run.assert_called_once_with('shell', 'getprop', 'ro.kernel.qemu')
 
-    def test_seed_uses_app_selected_directory_and_checks_transferred_bytes(self):
-        from contextlib import redirect_stdout
-        from io import StringIO
-
-        dest = f'/storage/emulated/0/Android/data/{worlds.PACKAGE}/files'
+    def test_fixture_install_needs_matching_profileable_manifest_code_and_worlds(self):
+        from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
         with TemporaryDirectory() as tmp, patch.object(worlds, 'DATA', Path(tmp)):
             root = Path(tmp)
-            for name in ('World.mwm', 'WorldCoasts.mwm'):
+            clean, prepared = root / 'clean.apk', root / 'prepared.apk'
+            names = ('World.mwm', 'WorldCoasts.mwm')
+            for name in names:
                 (root / name).write_bytes(name.encode())
-            for problem in ('', 'push', 'corrupt', 'wrong-user', 'stale-pid', 'ambiguous'):
-                transfers = []
-                def sync(*args, **kwargs):
-                    if args == ('shell', 'pidof', '-s', worlds.PACKAGE):
-                        return b'2384\n'
-                    if args == ('shell', 'am', 'force-stop', worlds.PACKAGE):
-                        return b''
-                    if args[0] == 'push':
-                        self.assertEqual(args[2], dest + '/' + Path(args[1]).name)
-                        transfers.append(Path(args[1]).name)
-                        if problem == 'push':
-                            raise RuntimeError('transfer')
-                        return b''
-                    if args[0] == 'pull':
-                        self.assertEqual(args[1], dest + '/' + transfers[-1])
-                        Path(args[2]).write_bytes(b'bad' if problem == 'corrupt' else transfers[-1].encode())
-                        return b''
-                    self.fail(f'Unexpected shell access {args}')
 
-                pid = 99 if problem == 'stale-pid' else 2384
-                path = dest.replace('/0/', '/10/') if problem == 'wrong-user' else dest
-                line = f'12-26 09:34:08.676  {pid}  {pid} I OMcore  : (main) SetWritableDir(): Writable path =  {path}/\n'
-                if problem == 'ambiguous':
-                    line += line.replace(path, '/data/data/other/files')
-                (root / 'logcat-app-2.txt').write_text(line)
-                log = StringIO()
-                with self.subTest(problem=problem), patch.object(worlds, 'adb', side_effect=sync), redirect_stdout(log):
+            def apk(path, problem, offline):
+                with ZipFile(path, 'w') as z:
+                    z.writestr('AndroidManifest.xml', b'other' if problem == 'identity' else b'profileable')
+                    z.writestr('classes.dex', b'other' if problem == 'code' else b'code')
+                    z.writestr('lib/x86_64/liborganicmaps.so', b'other' if problem == 'native' else b'elf')
+                    if offline:
+                        for name in names:
+                            if problem == 'missing' and name == names[-1]:
+                                continue
+                            z.writestr('assets/' + name, b'bad' if problem == 'corrupt' else name.encode(),
+                                       ZIP_DEFLATED if problem == 'compressed' else ZIP_STORED)
+
+            for problem in ('identity', 'code', 'native', 'missing', 'corrupt', 'compressed', 'not-clean', 'install', ''):
+                apk(clean, '', problem == 'not-clean')
+                apk(prepared, problem, True)
+                output = b'Failure' if problem == 'install' else b'Success\n'
+                with self.subTest(problem=problem), patch.object(worlds, 'adb', return_value=output) as run:
                     if problem:
                         with self.assertRaises(RuntimeError):
-                            worlds.seed(root)
-                        self.assertEqual(['World.mwm'] if problem in ('push', 'corrupt') else [], transfers)
-                        if problem == 'push':
-                            self.assertEqual('push World.mwm', log.getvalue().splitlines()[-1])
+                            worlds.seed(clean, prepared)
                     else:
-                        worlds.seed(root)
-                        self.assertEqual(['World.mwm', 'WorldCoasts.mwm'], transfers)
+                        worlds.seed(clean, prepared)
+                    if problem in ('install', ''):
+                        run.assert_called_once_with('install', '--no-streaming', '-r', str(prepared), timeout=120)
+                    else:
+                        run.assert_not_called()

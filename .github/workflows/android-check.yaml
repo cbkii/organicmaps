@@ -227,6 +227,28 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Package offline maps for the disposable x86_64 emulator
+        working-directory: android
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Only the second smoke APK sees these assets. The normal build above
+          # exercises clean bootstrap. Never write to Android/data from ADB.
+          assets=app/src/inCarProfileable/assets
+          test ! -e "$assets"
+          mkdir -p "$assets"
+          cp ../data/World.mwm ../data/WorldCoasts.mwm "$assets/"
+          ./gradlew --max-workers=2 -Px86_64 assembleInCarProfileable
+          cp app/build/outputs/apk/inCar/profileable/OrganicMaps-*.apk "$RUNNER_TEMP/offline.apk"
+
+      - name: Upload offline x86_64 smoke APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-InCarProfileable-x86_64-offline
+          path: ${{ runner.temp }}/offline.apk
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Free disk space for SDK emulator tests
         run: |
           sudo rm -rf /usr/share/dotnet
@@ -419,6 +441,12 @@ jobs:
           name: android-InCarProfileable-x86_64-ci
           path: ${{ runner.temp }}/in-car-profileable-ci
 
+      - name: Download offline x86_64 smoke APK
+        uses: actions/download-artifact@v7
+        with:
+          name: android-InCarProfileable-x86_64-offline
+          path: ${{ runner.temp }}/in-car-offline
+
       - name: Resolve x86_64 InCarProfileable APK
         id: apk
         shell: bash
@@ -453,6 +481,7 @@ jobs:
             chmod +x android/tools/ci-adb-logcat-window/adb &&
             export PATH="$(pwd)/android/tools/ci-adb-logcat-window:${PATH}" &&
             export IN_CAR_CI_WORLDS=1 &&
+            export IN_CAR_CI_WORLD_APK="${RUNNER_TEMP}/in-car-offline/offline.apk" &&
             bash android/tools/smoke_test_in_car_apk.sh --apk "${{ steps.apk.outputs.path }}" --package app.organicmaps.incar.profileable --proof-dir "${RUNNER_TEMP}/in-car-profileable-ci-launch-smoke-api-${{ matrix.api-level }}" &&
             bash android/tools/smoke_test_in_car_warm_reentry.sh --package app.organicmaps.incar.profileable --proof-dir "${RUNNER_TEMP}/in-car-profileable-ci-launch-smoke-api-${{ matrix.api-level }}/warm-reentry" &&
             bash android/tools/smoke_test_in_car_window_resize.sh --package app.organicmaps.incar.profileable --proof-dir "${RUNNER_TEMP}/in-car-profileable-ci-launch-smoke-api-${{ matrix.api-level }}/window-resize"

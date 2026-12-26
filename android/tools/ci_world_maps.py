@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
+from zipfile import ZipFile, ZIP_STORED
 
 PACKAGE = 'app.organicmaps.incar.profileable'
 DATA = Path(__file__).resolve().parents[2] / 'data'
@@ -28,42 +28,44 @@ def require_emulator(package):
         raise RuntimeError('Refusing a non-emulator target')
 
 
-def fixture_directory(log, pid):
-    # API 30 reported this directory as writable inside Maps even though the
-    # shell's /sdcard directory test failed. Never take a destination from a log.
-    dest = f'/storage/emulated/0/Android/data/{PACKAGE}/files'
-    marker = re.compile(r'^\s*\d\d-\d\d\s+[\d:.]+\s+(\d+)\s+\d+\s+I\s+OMcore\s*:'
-                        r'.*SetWritableDir\(\): Writable path =\s*(\S+)\s*$', re.MULTILINE)
-    paths = {path.rstrip('/') for owner, path in marker.findall(log) if owner == pid}
-    if not pid.isdigit() or int(pid) <= 0 or paths != {dest}:
-        raise RuntimeError('Current profileable process did not confirm the expected user 0 map directory')
-    return dest
+def seed(clean, prepared):
+    # Android 11 denies shell access to app-specific storage. The second
+    # profileable APK supplies the SDK's regular, seekable World resources.
+    def digest(stream):
+        with stream:
+            return hashlib.file_digest(stream, 'sha256').hexdigest()
 
+    def payload(apk):
+        entries = {}
+        for name in apk.namelist():
+            if name == 'AndroidManifest.xml' or name.startswith('lib/') or name.endswith('.dex'):
+                if name in entries:
+                    raise RuntimeError(f'Duplicate executable entry: {name}')
+                entries[name] = digest(apk.open(name))
+        if not {'AndroidManifest.xml', 'classes.dex'} <= entries.keys() or not any(
+                name.startswith('lib/x86_64/') and name.endswith('.so') for name in entries):
+            raise RuntimeError('Missing x86_64 profileable payload')
+        return entries
 
-def seed(proof):
-    # The job archives stdout as fixtures.txt even when setup aborts.
-    print('verify current Maps writable directory', flush=True)
-    pid = adb('shell', 'pidof', '-s', PACKAGE).decode().strip()
-    dest = fixture_directory((proof / 'logcat-app-2.txt').read_text(errors='replace'), pid)
-    print('stop profileable app', flush=True)
-    adb('shell', 'am', 'force-stop', PACKAGE)
-    for name in ('World.mwm', 'WorldCoasts.mwm'):
-        local, remote = DATA / name, f'{dest}/{name}'
-        print(f'hash local {name}', flush=True)
-        with local.open('rb') as source:
-            expected = hashlib.file_digest(source, 'sha256').hexdigest()
-        print(f'push {name}', flush=True)
-        adb('push', str(local), remote, timeout=90)
-        print(f'verify remote {name}', flush=True)
-        # Use the same ADB sync service in both directions. Keep the readback
-        # outside the proof folder so large fixtures never enter CI artifacts.
-        with TemporaryDirectory() as tmp:
-            copy = Path(tmp) / name
-            adb('pull', remote, str(copy), timeout=90)
-            with copy.open('rb') as source:
-                if hashlib.file_digest(source, 'sha256').hexdigest() != expected:
-                    raise RuntimeError(f'Incomplete fixture transfer for {name}')
-        print(f'{name} {expected}')
+    with ZipFile(clean) as original, ZipFile(prepared) as offline:
+        if payload(original) != payload(offline):
+            raise RuntimeError('Prepared APK changed the manifest, DEX or native libraries')
+        for name in ('World.mwm', 'WorldCoasts.mwm'):
+            asset = 'assets/' + name
+            if asset in original.namelist() or offline.namelist().count(asset) != 1:
+                raise RuntimeError(f'Expected {name} only in the prepared APK')
+            if offline.getinfo(asset).compress_type != ZIP_STORED:
+                raise RuntimeError(f'Compressed fixture: {name}')
+            expected = digest((DATA / name).open('rb'))
+            if digest(offline.open(asset)) != expected:
+                raise RuntimeError(f'Fixture checksum mismatch: {name}')
+            print(f'{name} {expected}', flush=True)
+
+    # PackageManager enforces signer continuity. Keep the clean-launch data.
+    result = adb('install', '--no-streaming', '-r', str(prepared), timeout=120)
+    if b'Success' not in result.splitlines():
+        raise RuntimeError('Prepared APK install did not report success')
+    print('Installed matching offline profileable APK')
 
 
 def task_id(dump):
@@ -107,16 +109,12 @@ def check(proof, phase, pid=None):
 
 if __name__ == '__main__':
     package, folder, action, *args = sys.argv[1:]
-    if args and action != 'route-entry':
-        raise ValueError('Only route-entry accepts a process ID')
-    if action == 'seed':
-        print('check CI emulator identity', flush=True)
     require_emulator(package)
-    if action == 'seed':
-        seed(Path(folder))
+    if action == 'seed' and len(args) == 2:
+        seed(Path(args[0]), Path(args[1]))
     elif action == 'route-entry' and len(args) == 1 and args[0].isdigit():
         check(Path(folder), action, args[0])
-    elif action in ('prepared', 'baseline', 'warm', 'compact', 'full'):
+    elif not args and action in ('prepared', 'baseline', 'warm', 'compact', 'full'):
         check(Path(folder), action)
     else:
         raise ValueError(action)

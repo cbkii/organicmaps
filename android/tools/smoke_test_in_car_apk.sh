@@ -350,7 +350,8 @@ launch_once 1
 launch_once 2
 if [[ "${IN_CAR_CI_WORLDS:-0}" == 1 ]]; then
   # Retain both clean launches before exercising the offline map path on the AVD.
-  python3 android/tools/ci_world_maps.py "${package_name}" "${proof_dir}" seed >"${proof_dir}/fixtures.txt" ||
+  python3 android/tools/ci_world_maps.py "${package_name}" "${proof_dir}" seed "${apk}" \
+    "${IN_CAR_CI_WORLD_APK:?missing offline profileable APK}" >"${proof_dir}/fixtures.txt" ||
     fail "Could not verify the emulator's World fixtures."
   launch_once prepared
   python3 android/tools/ci_world_maps.py "${package_name}" "${proof_dir}" prepared ||
