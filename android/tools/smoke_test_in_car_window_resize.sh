@@ -271,6 +271,12 @@ while [[ "${cycle}" -le "${cycles}" ]]; do
 
     run_bounded adb shell dumpsys window displays >> "${evidence}" 2>&1 || fail "Unable to read window display state"
     run_bounded adb shell dumpsys activity activities >> "${evidence}" 2>&1 || fail "Unable to read Activity state"
+    if [[ "${IN_CAR_CI_WORLDS:-0}" == 1 ]]; then
+      phase=full
+      [[ "${target}" != "${compact_target}" ]] || phase=compact
+      python3 android/tools/ci_world_maps.py "${package_name}" "${proof_dir}" "${phase}" ||
+        fail "Map lost on resize to ${target}, cycle ${cycle}"
+    fi
 
     run_bounded adb shell pidof -s "${package_name}" > "${pid_file}" 2>/dev/null
     pid_rc=$?
@@ -316,6 +322,8 @@ fi
 
 if grep -E 'InCarWindowGeometryCoordinator.*Window geometry converged' "${proof_dir}/logcat-window-filtered.txt" >/dev/null; then
   printf 'geometry_runtime=map-surface-path-observed\n' > "${proof_dir}/result.txt"
+elif [[ "${IN_CAR_CI_WORLDS:-0}" == 1 ]]; then
+  printf 'geometry_runtime=map-activity-resumed-each-size; renderer convergence unverified\n' > "${proof_dir}/result.txt"
 else
   printf 'geometry_runtime=process-survival-only; map path may be blocked by clean-install resource bootstrap\n' \
     > "${proof_dir}/result.txt"

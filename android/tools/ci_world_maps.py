@@ -1,0 +1,74 @@
+"""Supply repository maps to the disposable profileable AVD and verify real task ownership."""
+import hashlib
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+PACKAGE = 'app.organicmaps.incar.profileable'
+DATA = Path(__file__).resolve().parents[2] / 'data'
+RESUMED = re.compile(r'^\s*(?:mResumedActivity|ResumedActivity|topResumedActivity)\s*[:=]\s*'
+                     r'ActivityRecord\{\S+ u0 (\S+) t(\d+)\b', re.MULTILINE)
+
+
+def adb(*args, timeout=10):
+    return subprocess.run(['adb', *args], capture_output=True, timeout=timeout, check=True).stdout
+
+
+def require_emulator(package):
+    if os.environ.get('GITHUB_ACTIONS') != 'true' or package != PACKAGE:
+        raise RuntimeError('World fixtures require the profileable CI package')
+    if adb('shell', 'getprop', 'ro.kernel.qemu').strip() != b'1':
+        raise RuntimeError('Refusing a non-emulator target')
+
+
+def seed():
+    adb('shell', 'am', 'force-stop', PACKAGE)
+    # The clean launch has created the external files directory. The normal
+    # World migration path reads file versions and registers these two maps.
+    dest = f'/sdcard/Android/data/{PACKAGE}/files'
+    adb('shell', 'test', '-d', dest)
+    for name in ('World.mwm', 'WorldCoasts.mwm'):
+        local, remote = DATA / name, f'{dest}/{name}'
+        with local.open('rb') as source:
+            expected = hashlib.file_digest(source, 'sha256').hexdigest()
+        adb('push', str(local), remote, timeout=90)
+        if adb('shell', 'sha256sum', remote, timeout=30).decode().split()[0] != expected:
+            raise RuntimeError(f'Incomplete fixture transfer for {name}')
+        print(f'{name} {expected}')
+
+
+def task_id(dump):
+    records = set(RESUMED.findall(dump))
+    if len(records) != 1:
+        raise ValueError(f'Expected one resumed activity, found {records}')
+    component, task = records.pop()
+    if component != PACKAGE + '/app.organicmaps.MwmActivity' or int(task) == 0:
+        raise ValueError(f'Map did not resume: {component}, task {task}')
+    return task
+
+
+def check(proof, phase):
+    dump = adb('shell', 'dumpsys', 'activity', 'activities').decode()
+    (proof / f'{phase}-activities.txt').write_text(dump)
+    task = task_id(dump)
+    if phase == 'warm' and (proof / 'baseline-task.txt').read_text() != task:
+        raise ValueError('Warm re-entry replaced the map task')
+    (proof / f'{phase}-task.txt').write_text(task)
+    png = adb('exec-out', 'screencap', '-p')
+    if not png.startswith(b'\x89PNG\r\n\x1a\n') or not png.endswith(b'IEND\xaeB\x60\x82'):
+        raise ValueError('Incomplete emulator screenshot')
+    (proof / f'{phase}.png').write_bytes(png)
+    print(f'{phase}: MwmActivity resumed in task {task}')
+
+
+if __name__ == '__main__':
+    package, folder, action = sys.argv[1:]
+    require_emulator(package)
+    if action == 'seed':
+        seed()
+    elif action in ('prepared', 'baseline', 'warm', 'compact', 'full'):
+        check(Path(folder), action)
+    else:
+        raise ValueError(action)

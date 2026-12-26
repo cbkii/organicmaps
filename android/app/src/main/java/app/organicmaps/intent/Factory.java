@@ -24,6 +24,7 @@ import app.organicmaps.sdk.routing.RoutingController;
 import app.organicmaps.sdk.search.SearchEngine;
 import app.organicmaps.sdk.util.StorageUtils;
 import app.organicmaps.sdk.util.concurrency.ThreadPool;
+import app.organicmaps.sdk.util.log.Logger;
 import java.io.File;
 import java.lang.reflect.Method;
 import java.util.Collections;
@@ -97,6 +98,10 @@ public class Factory
         RoutingController.get().prepare(
             MapObject.createMapObject(MapObject.API_POINT, from.mName, "", from.mLat, from.mLon),
             MapObject.createMapObject(MapObject.API_POINT, to.mName, "", to.mLat, to.mLon));
+        // The release-like emulator build suppresses debug logging. Record only
+        // completion of the planner handoff, without logging any route data.
+        if (BuildConfig.IS_IN_CAR && "profileable".equals(BuildConfig.BUILD_TYPE))
+          Logger.i("InCarRouting", "Route plan submitted");
         return true;
       case RequestType.SEARCH:
       {

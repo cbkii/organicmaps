@@ -317,7 +317,7 @@ route_entry_once() {
     tail -n 300 "${system_logcat_file}" >&2
     fail "Crash evidence was found during landscape route entry."
   fi
-  if grep -E 'RoutingController.*prepare \(p2p\)' "${system_logcat_file}" >/dev/null; then
+  if grep -E 'RoutingController.*prepare \(p2p\)|InCarRouting.*Route plan submitted' "${app_logcat_file}" >/dev/null; then
     route_entry_result="passed"
     printf 'Landscape route entry reached RoutingController and remained alive as pid %s for %s seconds.\n' \
       "${after_pid}" "${wait_seconds}"
@@ -342,8 +342,19 @@ route_entry_once() {
 
 launch_once 1
 launch_once 2
+if [[ "${IN_CAR_CI_WORLDS:-0}" == 1 ]]; then
+  # Retain both clean launches before exercising the offline map path on the AVD.
+  python3 android/tools/ci_world_maps.py "${package_name}" "${proof_dir}" seed >"${proof_dir}/fixtures.txt" ||
+    fail "Could not verify the emulator's World fixtures."
+  launch_once prepared
+  python3 android/tools/ci_world_maps.py "${package_name}" "${proof_dir}" prepared ||
+    fail "Prepared launch did not reach the map."
+fi
 if [[ "${route_entry_smoke}" == "true" ]]; then
   route_entry_once
+  if [[ "${IN_CAR_CI_WORLDS:-0}" == 1 && "${route_entry_result}" != passed ]]; then
+    fail "The prepared emulator did not reach route planning."
+  fi
 else
   route_entry_result="skipped"
 fi
@@ -357,7 +368,10 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     printf -- '- Package: `%s`\n' "${package_name}"
     printf -- '- Launcher: `%s`\n' "${component}"
     echo '- Clean app-data state with location pre-granted for deterministic relaunch: `yes`'
-    echo '- Cold launches: `2`'
+    echo '- Clean cold launches: `2`'
+    if [[ "${IN_CAR_CI_WORLDS:-0}" == 1 ]]; then
+      echo '- Additional offline launch: `MwmActivity resumed`'
+    fi
     printf -- '- Alive window per launch: `%s seconds`\n' "${wait_seconds}"
     case "${route_entry_result}" in
       passed)

@@ -239,6 +239,9 @@ pid_rc=$?
 baseline_pid="$(tr -d '\r[:space:]' < "${proof_dir}/baseline-pid.txt")"
 [[ "${pid_rc}" -eq 0 && "${baseline_pid}" =~ ^[0-9]+$ ]] || fail "Target process is not alive after baseline launch"
 capture_and_scan_window "baseline" "${baseline_pid}" "baseline launch"
+if [[ "${IN_CAR_CI_WORLDS:-0}" == 1 ]]; then
+  python3 android/tools/ci_world_maps.py "${package_name}" "${proof_dir}" baseline || fail "Map did not resume before re-entry"
+fi
 
 run_bounded adb logcat -c || fail "Unable to clear logcat before warm launcher re-entry"
 run_bounded adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "${component}" \
@@ -254,6 +257,9 @@ warm_pid="$(tr -d '\r[:space:]' < "${proof_dir}/warm-pid.txt")"
 [[ "${pid_rc}" -eq 0 && "${warm_pid}" =~ ^[0-9]+$ ]] || fail "Target process died during warm launcher re-entry"
 [[ "${warm_pid}" == "${baseline_pid}" ]] || fail "Warm launcher re-entry replaced process (${baseline_pid} -> ${warm_pid})"
 capture_and_scan_window "warm" "${warm_pid}" "warm launcher re-entry"
+if [[ "${IN_CAR_CI_WORLDS:-0}" == 1 ]]; then
+  python3 android/tools/ci_world_maps.py "${package_name}" "${proof_dir}" warm || fail "Warm re-entry lost the map task"
+fi
 
 {
   printf 'package=%s\n' "${package_name}"
