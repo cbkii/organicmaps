@@ -211,6 +211,7 @@ public class NavigationService extends Service implements LocationListener
   {
     Logger.i(TAG);
 
+    mPreparedSpeech = false;
     mNotificationBuilder = null;
     mHasPublishedNavigationUpdate = false;
     mLastNotificationUpdateTimeMs = 0;
@@ -383,6 +384,19 @@ public class NavigationService extends Service implements LocationListener
     return mPlayer.playback(sTtsFallbackSoundResId);
   }
 
+  private void onSpeechFailure()
+  {
+    if (!mPreparedSpeech || !RoutingController.get().isNavigating() || sTtsFallbackSoundResId == 0)
+      return;
+    // The original manoeuvre may have changed. Never replay directions or override alerts-only mode.
+    final OfflineNavigationVoicePack.Mode mode = OfflineNavigationVoicePack.getMode(this);
+    if (mode == OfflineNavigationVoicePack.Mode.TONE_ALL || mode == OfflineNavigationVoicePack.Mode.VOICE)
+    {
+      Logger.i(TAG, "Navigation speech failed, requesting backup tone");
+      mPlayer.playback(sTtsFallbackSoundResId);
+    }
+  }
+
   private void onLocationUnavailable()
   {
     if (!RoutingController.get().isNavigating())
@@ -393,10 +407,12 @@ public class NavigationService extends Service implements LocationListener
       return;
 
     final TtsPlayer.State ttsState = TtsPlayer.getState();
-    if (!TtsFallbackPolicy.shouldPlayFallback(ttsState, OfflineNavigationVoicePack.isFallbackEnabled(this)))
+    if (!TtsFallbackPolicy.shouldPlayFallback(ttsState, Config.isInCar()))
       return;
 
     final OfflineNavigationVoicePack.Mode fallbackMode = OfflineNavigationVoicePack.getMode(this);
+    if (fallbackMode == OfflineNavigationVoicePack.Mode.OFF)
+      return;
     if (playFallback(fallbackMode, null, Framework.nativeGetRouteFollowingInfo(), event))
       Logger.d(TAG, "Played GPS-loss fallback; mode=" + fallbackMode + ", state=" + ttsState);
   }
@@ -433,12 +449,17 @@ public class NavigationService extends Service implements LocationListener
     {
       if (Config.isInCar())
         Logger.i(TAG, "Navigation speech requested");
-      TtsPlayer.INSTANCE.playTurnNotifications(turnNotifications);
+      // Camera warnings already have their own cue below.
+      final boolean backup = Config.isInCar() && !OfflineNavigationVoicePack.isCriticalEvent(routingInfo);
+      TtsPlayer.INSTANCE.playTurnNotifications(turnNotifications, backup ? this::onSpeechFailure : null);
     }
-    else
+    else if (TtsFallbackPolicy.shouldPlayFallback(ttsState, Config.isInCar())
+             && (notification != null || gpsSignalEvent != OfflineNavigationVoicePack.GpsSignalEvent.NONE
+                 || OfflineNavigationVoicePack.isCriticalEvent(routingInfo)))
     {
+      // Idle GPS updates need neither preference reads nor voice-pack lookups.
       final OfflineNavigationVoicePack.Mode fallbackMode = OfflineNavigationVoicePack.getMode(this);
-      if (TtsFallbackPolicy.shouldPlayFallback(ttsState, OfflineNavigationVoicePack.isFallbackEnabled(this)))
+      if (fallbackMode != OfflineNavigationVoicePack.Mode.OFF)
       {
         playedTtsFallback = playFallback(fallbackMode, notification, routingInfo, gpsSignalEvent);
         if (playedTtsFallback)

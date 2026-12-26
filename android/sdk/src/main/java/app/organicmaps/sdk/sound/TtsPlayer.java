@@ -60,6 +60,10 @@ public enum TtsPlayer
   // a late old-engine callback can pass a generation check immediately before a new queue starts and then mutate the
   // replacement queue or abandon its newly acquired focus.
   private final Object mPlaybackLock = new Object();
+  // Only route prompts can request an error cue. A single completed part cancels it.
+  @Nullable
+  private Runnable mSpeechFailure;
+  private long mSpeechStartMs;
   private final AtomicInteger mTtsQueueSize = new AtomicInteger(0);
   // Invalidates callbacks belonging to an old queue or a replaced/shut-down engine. Android TTS callbacks can arrive
   // after stop()/shutdown(), so queue size and audio-focus state must never be shared with a later playback epoch.
@@ -106,14 +110,22 @@ public enum TtsPlayer
       {
         if (!isUtteranceForGeneration(utteranceId, mUtteranceGeneration.get()))
           return;
+        if (mTtsQueueSize.get() == 0)
+          return;
         if (completed)
-          Logger.i(TAG, "Voice finished " + utteranceId);
-        if (mTtsQueueSize.decrementAndGet() <= 0)
         {
-          mTtsQueueSize.set(0);
+          mSpeechFailure = null;
+          Logger.i(TAG, "Voice finished " + utteranceId);
+        }
+        if (mTtsQueueSize.decrementAndGet() == 0)
+        {
+          final Runnable failure = mSpeechFailure;
+          mSpeechFailure = null;
           // Release while holding the same lock used to begin a replacement playback epoch. This guarantees an old
           // completion cannot abandon audio focus after a new queue has already requested it.
           releaseAudioFocusSafely();
+          if (failure != null)
+            postSpeechFailure(failure, mUtteranceGeneration.get(), mSpeechStartMs);
         }
       }
     }
@@ -484,6 +496,7 @@ public enum TtsPlayer
       // The current queue still owns audio focus at this point. Release it before invalidating the generation so
       // its now-stale completion callback is not the only path which could abandon that focus.
       releaseAudioFocusSafely();
+      mSpeechFailure = null;
       mUtteranceGeneration.incrementAndGet();
       mTtsQueueSize.set(0);
       mAudioFocusManager = null;
@@ -572,20 +585,34 @@ public enum TtsPlayer
     if (!isReady())
       return;
 
-    if (!speakSequence(new String[] {textToSpeak}))
+    if (!speakSequence(new String[] {textToSpeak}, null))
       stop();
   }
 
   public void playTurnNotifications(@NonNull String[] turnNotifications)
   {
+    playTurnNotifications(turnNotifications, null);
+  }
+
+  public void playTurnNotifications(@NonNull String[] turnNotifications, @Nullable Runnable onSpeechFailure)
+  {
     if (!isReady() || turnNotifications.length == 0)
       return;
 
-    if (!speakSequence(turnNotifications))
+    if (!speakSequence(turnNotifications, onSpeechFailure))
       stop();
   }
 
-  private boolean speakSequence(@NonNull String[] texts)
+  private void postSpeechFailure(@NonNull Runnable failure, int generation, long startMs)
+  {
+    // No stored directions and no retries. Never notify after replacement, stop or a late engine timeout.
+    UiThread.runLater(() -> {
+      if (generation == mUtteranceGeneration.get() && isEnabled() && SystemClock.elapsedRealtime() - startMs <= 2000L)
+        failure.run();
+    });
+  }
+
+  private boolean speakSequence(@NonNull String[] texts, @Nullable Runnable onSpeechFailure)
   {
     if (!Config.TTS.isEnabled() || texts.length == 0)
       return false;
@@ -603,6 +630,7 @@ public enum TtsPlayer
         // Start the new playback epoch before requesting focus. A late callback which already acquired this lock
         // therefore finishes/relinquishes the old focus first; any later old callback observes the new generation and
         // cannot touch the replacement queue or focus.
+        mSpeechFailure = null;
         utteranceGeneration = mUtteranceGeneration.incrementAndGet();
         mTtsQueueSize.set(0);
         if (!audioFocusManager.requestAudioFocus())
@@ -638,6 +666,11 @@ public enum TtsPlayer
       // invoke onDone/onError before speak()/playSilentUtterance() returns; pre-accounting prevents such a callback
       // from observing zero, releasing focus, and then having the caller resurrect the queue count afterwards.
       mTtsQueueSize.set(texts.length + (addMusicDelay ? 1 : 0));
+      if (onSpeechFailure != null && Config.isInCar())
+      {
+        mSpeechStartMs = SystemClock.elapsedRealtime();
+        mSpeechFailure = onSpeechFailure;
+      }
     }
 
     final int generation = mInitGeneration;
@@ -661,6 +694,19 @@ public enum TtsPlayer
             != TextToSpeech.SUCCESS)
         {
           Logger.w(TAG, "Voice submission rejected");
+          if (i == 0 && onSpeechFailure != null && Config.isInCar())
+          {
+            synchronized (mPlaybackLock)
+            {
+              if (utteranceGeneration != mUtteranceGeneration.get())
+                return true;
+              // Some engines also call onError synchronously. Invalidate that queued callback before posting one.
+              final long startMs = mSpeechStartMs;
+              stop();
+              postSpeechFailure(onSpeechFailure, mUtteranceGeneration.get(), startMs);
+            }
+            return true;
+          }
           return false;
         }
       }
@@ -675,11 +721,13 @@ public enum TtsPlayer
 
   public void stop()
   {
-    if (!isReady())
+    // An engine can lose its selected language during playback. Release that queue even when no longer ready.
+    if (!isReady() && mTtsQueueSize.get() == 0)
       return;
 
     synchronized (mPlaybackLock)
     {
+      mSpeechFailure = null;
       mUtteranceGeneration.incrementAndGet();
       releaseAudioFocusSafely();
       mTtsQueueSize.set(0);
@@ -713,7 +761,11 @@ public enum TtsPlayer
     if (wasEnabled != enabled)
     {
       if (Config.isInCar())
+      {
+        if (!enabled)
+          INSTANCE.stop();
         Logger.i(TAG, "Voice enabled " + enabled);
+      }
       notifyStateChanged();
     }
   }
