@@ -64,7 +64,8 @@ public class Speech {
   String TAG="",TTS_SILENT_UTTERANCE_ID="silent";
   Object mPlaybackLock=new Object(),mParams=new Object();
   int mInitGeneration,TTS_SPEAK_DELAY_MILLIS=50;
-  AtomicInteger mUtteranceGeneration=new AtomicInteger(),mTtsQueueSize=new AtomicInteger();
+  AtomicInteger mUtteranceGeneration=new AtomicInteger();
+  List<String> mPendingUtterances=new ArrayList<>();
   TextToSpeech mTts=new TextToSpeech();
   AudioFocusManager mAudioFocusManager=new AudioFocusManager();
 ''' + source[start:end] + '''
@@ -72,14 +73,14 @@ public class Speech {
     Speech p=new Speech();
     String[] words={"first","next"};
     if(!p.speakSequence(words,null)||!p.mTts.calls.equals(List.of("first0","next1"))
-        ||p.mTtsQueueSize.get()!=2||p.mAudioFocusManager.queries!=0)
+        ||p.mPendingUtterances.size()!=2||p.mAudioFocusManager.queries!=0)
       throw new AssertionError("InCar delayed first speech: "+p.mTts.calls);
     p.mTts.calls.clear();p.mAudioFocusManager.granted=false;
-    if(p.speakSequence(words,null)||!p.mTts.calls.isEmpty()||p.mTtsQueueSize.get()!=0)
+    if(p.speakSequence(words,null)||!p.mTts.calls.isEmpty()||p.mPendingUtterances.size()!=0)
       throw new AssertionError("focus denial did not stop speech");
     Config.car=false;p.mAudioFocusManager.granted=true;
     if(!p.speakSequence(words,null)||!p.mTts.calls.equals(List.of("silent0","first1","next1"))
-        ||p.mTtsQueueSize.get()!=3)throw new AssertionError("non-InCar changed");
+        ||p.mPendingUtterances.size()!=3)throw new AssertionError("non-InCar changed");
   }
 }
 '''}, 'Speech')
@@ -332,6 +333,7 @@ public class Settings extends Fragment {
 
     def test_engine_failure_allows_one_current_route_tone_only(self):
         src = (SOUND / 'TtsPlayer.java').read_text()
+        completion = src[src.index('  private enum Completion'):src.index('  }', src.index('  private enum Completion')) + 3]
         stop = src[src.index('    private void handleStop('):src.index('  };', src.index('    private void handleStop('))]
         post = src[src.index('  private void postSpeechFailure('):src.index('  private boolean speakSequence(')]
         route = (ROOT / 'libs/routing/src/main/java/app/organicmaps/routing/NavigationService.java').read_text()
@@ -363,31 +365,40 @@ public class Cue {
   boolean mPreparedSpeech=true, enabled=true, held;
   void playback(int id){if(held||id!=99)throw new AssertionError("wrong cue");tones++;}
   Object mPlaybackLock=new Object();
-  AtomicInteger mTtsQueueSize=new AtomicInteger(),mUtteranceGeneration=new AtomicInteger(1);
+  AtomicInteger mUtteranceGeneration=new AtomicInteger(1);
+  java.util.List<String> mPendingUtterances=new java.util.ArrayList<>();
   Runnable mSpeechFailure;
   long mSpeechStartMs;
   boolean isUtteranceForGeneration(String id,int g){return id.startsWith(g+":");}
   boolean isEnabled(){return enabled;}
   void releaseAudioFocusSafely(){held=false;}
   void arm(int size){
-    held=true;mSpeechStartMs=SystemClock.now;mSpeechFailure=this::onSpeechFailure;mTtsQueueSize.set(size);
+    held=true;mSpeechStartMs=SystemClock.now;mSpeechFailure=this::onSpeechFailure;mPendingUtterances.clear();
+    for(int i=0;i<size;++i)mPendingUtterances.add(mUtteranceGeneration.get()+":"+i);
   }
-''' + stop + post + failure + '''
+''' + completion + stop + post + failure + '''
   public static void main(String[] args){
     Cue c=new Cue();
-    c.arm(1);c.handleStop("1:0",false);c.handleStop("1:0",false);
+    c.arm(1);c.handleStop("1:0",Completion.ERROR);c.handleStop("1:0",Completion.ERROR);
     UiThread.flush();if(c.tones!=1)throw new AssertionError("missing cue");
-    c.arm(2);c.handleStop("1:0",true);c.handleStop("1:1",false);
+    c.arm(2);c.handleStop("1:0",Completion.DONE);c.handleStop("1:1",Completion.ERROR);
     if(UiThread.pending!=null||c.held)throw new AssertionError("partial completion");
-    c.arm(1);c.handleStop("1:0",false);c.mUtteranceGeneration.incrementAndGet();UiThread.flush();
-    c.arm(1);c.handleStop("1:0",false);if(!c.held)throw new AssertionError("stale callback");
-    c.handleStop("2:0",false);SystemClock.now+=2001;UiThread.flush();
-    c.arm(1);c.handleStop("2:0",false);c.enabled=false;UiThread.flush();c.enabled=true;
-    c.arm(1);c.handleStop("2:0",false);RoutingController.navigating=false;UiThread.flush();
+    c.arm(2);c.handleStop("1:0",Completion.ERROR);c.handleStop("1:0",Completion.ERROR);
+    c.handleStop("1:8",Completion.DONE);
+    if(!c.held||UiThread.pending!=null)throw new AssertionError("duplicate consumed next part");
+    c.handleStop("1:1",Completion.DONE);
+    if(c.held||UiThread.pending!=null)throw new AssertionError("final part did not release");
+    c.arm(2);c.handleStop("1:1",Completion.STOPPED);c.handleStop("1:0",Completion.ERROR);
+    if(c.held||UiThread.pending!=null)throw new AssertionError("cancellation held focus or cued");
+    c.arm(1);c.handleStop("1:0",Completion.ERROR);c.mUtteranceGeneration.incrementAndGet();UiThread.flush();
+    c.arm(1);c.handleStop("1:0",Completion.ERROR);if(!c.held)throw new AssertionError("stale callback");
+    c.handleStop("2:0",Completion.ERROR);SystemClock.now+=2001;UiThread.flush();
+    c.arm(1);c.handleStop("2:0",Completion.ERROR);c.enabled=false;UiThread.flush();c.enabled=true;
+    c.arm(1);c.handleStop("2:0",Completion.ERROR);RoutingController.navigating=false;UiThread.flush();
     RoutingController.navigating=true;
-    c.arm(1);c.handleStop("2:0",false);c.mPreparedSpeech=false;UiThread.flush();c.mPreparedSpeech=true;
+    c.arm(1);c.handleStop("2:0",Completion.ERROR);c.mPreparedSpeech=false;UiThread.flush();c.mPreparedSpeech=true;
     for(var mode:OfflineNavigationVoicePack.Mode.values()){
-      OfflineNavigationVoicePack.mode=mode;c.arm(1);c.handleStop("2:0",false);UiThread.flush();
+      OfflineNavigationVoicePack.mode=mode;c.arm(1);c.handleStop("2:0",Completion.ERROR);UiThread.flush();
     }
     if(c.tones!=3)throw new AssertionError("route, mode or freshness guard");
   }

@@ -64,7 +64,15 @@ public enum TtsPlayer
   @Nullable
   private Runnable mSpeechFailure;
   private long mSpeechStartMs;
-  private final AtomicInteger mTtsQueueSize = new AtomicInteger(0);
+  // Guarded by mPlaybackLock. Track only opaque IDs, never route text. Every part has one terminal callback.
+  private final List<String> mPendingUtterances = new ArrayList<>();
+  private enum Completion
+  {
+    DONE,
+    ERROR,
+    STOPPED
+  }
+
   // Invalidates callbacks belonging to an old queue or a replaced/shut-down engine. Android TTS callbacks can arrive
   // after stop()/shutdown(), so queue size and audio-focus state must never be shared with a later playback epoch.
   private final AtomicInteger mUtteranceGeneration = new AtomicInteger(0);
@@ -80,7 +88,13 @@ public enum TtsPlayer
     @Override
     public void onDone(@NonNull String utteranceId)
     {
-      handleStop(utteranceId, true);
+      handleStop(utteranceId, Completion.DONE);
+    }
+
+    @Override
+    public void onStop(@NonNull String utteranceId, boolean interrupted)
+    {
+      handleStop(utteranceId, Completion.STOPPED);
     }
 
     @Override
@@ -101,23 +115,23 @@ public enum TtsPlayer
       if (!isUtteranceForGeneration(utteranceId, mUtteranceGeneration.get()))
         return;
       Logger.w(TAG, "TTS Utterance error: " + utteranceId + ", code: " + errorCode);
-      handleStop(utteranceId, false);
+      handleStop(utteranceId, Completion.ERROR);
     }
 
-    private void handleStop(@NonNull String utteranceId, boolean completed)
+    private void handleStop(@NonNull String utteranceId, @NonNull Completion completion)
     {
       synchronized (mPlaybackLock)
       {
-        if (!isUtteranceForGeneration(utteranceId, mUtteranceGeneration.get()))
+        // A duplicate or stale callback cannot finish another part or release its focus.
+        if (!mPendingUtterances.remove(utteranceId))
           return;
-        if (mTtsQueueSize.get() == 0)
-          return;
-        if (completed)
+        if (completion != Completion.ERROR)
         {
+          // Flushed or interrupted speech must never trigger an error tone.
           mSpeechFailure = null;
-          Logger.i(TAG, "Voice finished " + utteranceId);
+          Logger.i(TAG, (completion == Completion.DONE ? "Voice finished " : "Voice stopped ") + utteranceId);
         }
-        if (mTtsQueueSize.decrementAndGet() == 0)
+        if (mPendingUtterances.isEmpty())
         {
           final Runnable failure = mSpeechFailure;
           mSpeechFailure = null;
@@ -498,7 +512,7 @@ public enum TtsPlayer
       releaseAudioFocusSafely();
       mSpeechFailure = null;
       mUtteranceGeneration.incrementAndGet();
-      mTtsQueueSize.set(0);
+      mPendingUtterances.clear();
       mAudioFocusManager = null;
     }
     if (tts == null)
@@ -632,7 +646,7 @@ public enum TtsPlayer
         // cannot touch the replacement queue or focus.
         mSpeechFailure = null;
         utteranceGeneration = mUtteranceGeneration.incrementAndGet();
-        mTtsQueueSize.set(0);
+        mPendingUtterances.clear();
         if (!audioFocusManager.requestAudioFocus())
           return false;
       }
@@ -657,6 +671,8 @@ public enum TtsPlayer
       return false;
     }
 
+    final String silentId = addMusicDelay ? makeUtteranceId(utteranceGeneration, TTS_SILENT_UTTERANCE_ID) : null;
+    final String[] ids = new String[texts.length];
     synchronized (mPlaybackLock)
     {
       if (utteranceGeneration != mUtteranceGeneration.get())
@@ -665,7 +681,13 @@ public enum TtsPlayer
       // Reserve every callback in this sequence before crossing into vendor code. A broken TTS implementation may
       // invoke onDone/onError before speak()/playSilentUtterance() returns; pre-accounting prevents such a callback
       // from observing zero, releasing focus, and then having the caller resurrect the queue count afterwards.
-      mTtsQueueSize.set(texts.length + (addMusicDelay ? 1 : 0));
+      if (silentId != null)
+        mPendingUtterances.add(silentId);
+      for (int i = 0; i < ids.length; ++i)
+      {
+        ids[i] = makeUtteranceId(utteranceGeneration, Integer.toString(i));
+        mPendingUtterances.add(ids[i]);
+      }
       if (onSpeechFailure != null && Config.isInCar())
       {
         mSpeechStartMs = SystemClock.elapsedRealtime();
@@ -676,9 +698,8 @@ public enum TtsPlayer
     final int generation = mInitGeneration;
     try
     {
-      if (addMusicDelay
-          && tts.playSilentUtterance(TTS_SPEAK_DELAY_MILLIS, TextToSpeech.QUEUE_FLUSH,
-                                     makeUtteranceId(utteranceGeneration, TTS_SILENT_UTTERANCE_ID))
+      if (silentId != null
+          && tts.playSilentUtterance(TTS_SPEAK_DELAY_MILLIS, TextToSpeech.QUEUE_FLUSH, silentId)
                  != TextToSpeech.SUCCESS)
       {
         Logger.d(TAG, "Failed to play silent utterance for music active delay");
@@ -690,8 +711,7 @@ public enum TtsPlayer
       for (int i = 0; i < texts.length; ++i)
       {
         final int queueMode = i == 0 && !addMusicDelay ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD;
-        if (tts.speak(texts[i], queueMode, mParams, makeUtteranceId(utteranceGeneration, Integer.toString(i)))
-            != TextToSpeech.SUCCESS)
+        if (tts.speak(texts[i], queueMode, mParams, ids[i]) != TextToSpeech.SUCCESS)
         {
           Logger.w(TAG, "Voice submission rejected");
           if (i == 0 && onSpeechFailure != null && Config.isInCar())
@@ -722,15 +742,14 @@ public enum TtsPlayer
   public void stop()
   {
     // An engine can lose its selected language during playback. Release that queue even when no longer ready.
-    if (!isReady() && mTtsQueueSize.get() == 0)
-      return;
-
     synchronized (mPlaybackLock)
     {
+      if (!isReady() && mPendingUtterances.isEmpty())
+        return;
       mSpeechFailure = null;
       mUtteranceGeneration.incrementAndGet();
       releaseAudioFocusSafely();
-      mTtsQueueSize.set(0);
+      mPendingUtterances.clear();
       final TextToSpeech tts = mTts;
       if (tts != null)
       {
