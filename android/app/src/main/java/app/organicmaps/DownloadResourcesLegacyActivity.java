@@ -118,14 +118,14 @@ public class DownloadResourcesLegacyActivity extends BaseMwmFragmentActivity
         @Override
         public void onProgress(final int percent)
         {
-          if (!isFinishing())
+          if (!isFinishing() && !isDestroyed())
             mProgress.setProgressCompat(percent, true);
         }
 
         @Override
         public void onFinish(final int errorCode)
         {
-          if (isFinishing())
+          if (isFinishing() || isDestroyed())
             return;
 
           if (errorCode == ERR_DOWNLOAD_SUCCESS)
@@ -247,16 +247,17 @@ public class DownloadResourcesLegacyActivity extends BaseMwmFragmentActivity
       return false;
     }
 
-    if (bytes > 0)
+    if (bytes < 0)
     {
-      setDownloadMessage(bytes);
-
-      mProgress.setMax(bytes);
-      mProgress.setProgressCompat(0, true);
-    }
-    else
+      // A storage refusal cannot fall through to nativeStartNextFileDownload on Retry.
+      setAction(TRY_AGAIN);
       finishFilesDownload(bytes);
+      return false;
+    }
 
+    setDownloadMessage(bytes);
+    mProgress.setMax(bytes);
+    mProgress.setProgressCompat(0, true);
     return true;
   }
 
@@ -346,7 +347,7 @@ public class DownloadResourcesLegacyActivity extends BaseMwmFragmentActivity
 
   public void showMap()
   {
-    if (!mAreResourcesDownloaded)
+    if (!mAreResourcesDownloaded || isFinishing() || isDestroyed())
       return;
 
     // Re-use original intent to retain all flags and payload.
@@ -396,6 +397,8 @@ public class DownloadResourcesLegacyActivity extends BaseMwmFragmentActivity
     }
     else
     {
+      // A synchronous file-open failure may arrive while the old dialog is still dismissing.
+      setAction(TRY_AGAIN);
       showErrorDialog(result);
     }
   }
@@ -438,7 +441,7 @@ public class DownloadResourcesLegacyActivity extends BaseMwmFragmentActivity
                        .setTitle(titleId)
                        .setMessage(messageId)
                        .setCancelable(true)
-                       .setOnCancelListener((dialog) -> setAction(PAUSE))
+                       .setOnCancelListener((dialog) -> setAction(TRY_AGAIN))
                        .setPositiveButton(R.string.try_again,
                                           (dialog, which) -> {
                                             setAction(TRY_AGAIN);

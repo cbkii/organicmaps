@@ -46,6 +46,19 @@ class NativeOwnersTest(unittest.TestCase):
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(content)
 
+    def test_world_resource_download_replacement_and_cancel(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = ROOT / 'android/sdk/src/main/cpp/app/organicmaps/sdk/DownloadResourcesLegacyActivity.cpp'
+            # Stage the unmodified owner beside controlled framework, transport and JNI boundaries.
+            shutil.copyfile(source, root / source.name)
+            for line in source.read_text().splitlines():
+                if line.startswith('#include "'):
+                    header = root / line.split('"')[1]
+                    header.parent.mkdir(parents=True, exist_ok=True)
+                    header.touch()
+            self.build(root, [SUPPORT / 'world_download_owner.cpp'], ['-D_GLIBCXX_ASSERTIONS'])
+
     def test_complete_message_queue_owner_and_retained_course_tests(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
