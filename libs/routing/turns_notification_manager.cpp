@@ -169,6 +169,7 @@ std::string NotificationManager::GenerateFirstTurnSound(TurnItem const & turn, d
                                                         bool & generated)
 {
   generated = false;
+  bool const hadPreviousPrompt = m_nextTurnNotificationProgress != PronouncedNotification::Nothing;
   if (m_nextTurnIndex != turn.m_index)
   {
     m_nextTurnNotificationProgress = PronouncedNotification::Nothing;
@@ -215,15 +216,14 @@ std::string NotificationManager::GenerateFirstTurnSound(TurnItem const & turn, d
                                   turn, nextStreetInfo);
         }
       }
+      return {};
     }
-    else
-    {
-      // The first notification has not been pronounced but the distance to the turn is too short.
-      // It happens if one turn follows shortly behind another one.
-      m_nextTurnNotificationProgress = PronouncedNotification::First;
-      FastForwardFirstTurnNotification();
-    }
-    return {};
+
+    // Too close for an advance warning. If the first car maneuver is already due, use this fix.
+    // After another prompt, keep the existing separation between closely spaced directions.
+    FastForwardFirstTurnNotification();
+    if (hadPreviousPrompt || pedestrian || turn.IsTurnNone() || turn.IsTurnReachedYourDestination())
+      return {};
   }
 
   if (m_nextTurnNotificationProgress == PronouncedNotification::First &&

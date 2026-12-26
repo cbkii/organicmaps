@@ -167,6 +167,50 @@ UNIT_TEST(TurnsSound_MetersTest)
   TEST(notificationManager.IsEnabled(), ());
 }
 
+UNIT_TEST(TurnsSound_FirstFixAlreadyAtManeuver)
+{
+  NotificationManager manager;
+  manager.SetLengthUnits(measurement_utils::Units::Metric);
+  manager.SetSpeedMetersPerSecond(10.);
+  manager.SetLocaleWithJsonForTesting(R"({"make_a_right_turn":"Turn right."})", "en");
+
+  vector<TurnItemDist> turns = {{{5, CarDirection::TurnRight}, 79.}};
+  vector<string> text;
+  TEST(!manager.GenerateTurnNotifications(turns, text), ());
+  manager.Enable(true);
+  TEST(manager.GenerateTurnNotifications(turns, text), ());
+  TEST_EQUAL(text, vector<string>{"Turn right."}, ());
+  TEST_EQUAL(manager.GetNotificationProgress(), PronouncedNotification::Second, ());
+  TEST(!manager.GenerateTurnNotifications(turns, text), ());
+  TEST(text.empty(), ());
+
+  // A following turn keeps its existing gap, even inside the immediate window.
+  turns.front().m_turnItem.m_index = 6;
+  TEST(!manager.GenerateTurnNotifications(turns, text), ());
+  TEST(manager.GenerateTurnNotifications(turns, text), ());
+
+  // A reset restores the first-fix rule. The existing strict distance threshold still applies.
+  manager.Reset();
+  turns.front().m_distMeters = 80.;
+  TEST(!manager.GenerateTurnNotifications(turns, text), ());
+  turns.front().m_distMeters = 79.;
+  TEST(manager.GenerateTurnNotifications(turns, text), ());
+  TEST(!manager.GenerateTurnNotifications(turns, text), ());
+}
+
+UNIT_TEST(TurnsSound_FirstFixImmediateEventWithoutLocale)
+{
+  NotificationManager manager;
+  manager.SetLengthUnits(measurement_utils::Units::Imperial);
+  manager.Enable(true);
+  vector<TurnItemDist> const turns = {{{0, CarDirection::TurnRight}, 20.}};
+  vector<string> text;
+  TEST(manager.GenerateTurnNotifications(turns, text), ());
+  TEST(text.empty(), ());
+  TEST_EQUAL(manager.GetNotificationProgress(), PronouncedNotification::Second, ());
+  TEST(!manager.GenerateTurnNotifications(turns, text), ());
+}
+
 UNIT_TEST(TurnsSound_EventCadenceWithoutTtsLocaleTest)
 {
   auto notificationManager = NotificationManager::CreateNotificationManagerForTesting(
