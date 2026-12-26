@@ -519,6 +519,15 @@ def verify_settings_and_speed_edge(root: Path) -> None:
     layers = ("in_car_speed_warning_overlay_stub", "map_buttons", "in_car_driving_overlay_stub")
     if not all(layer in positions for layer in layers) or not positions[layers[0]] < positions[layers[1]] < positions[layers[2]]:
         raise VerificationError("speed paint must be below controls; the speed readout must remain above controls")
+    # A compact download card can intersect both button columns. Keep it above
+    # their touch targets without occluding speed, navigation or search layers.
+    card = positions.get("onmap_downloader", -1)
+    quick = positions.get("in_car_quick_destinations_stub", -1)
+    if not positions["map_buttons"] < quick < card < positions["in_car_driving_overlay_stub"]:
+        raise VerificationError("map download card must sit above both control columns and below driving status")
+    for dim in ("layout_width", "layout_height"):
+        if container[card].get(f"{{{ANDROID_NS}}}{dim}") != "wrap_content":
+            raise VerificationError("map download touch layer must be bounded to the card")
     driving = java / "incar/InCarDrivingUi.java"
     require_text(driving, r"settingsListener\s*=\s*\([^)]*\)\s*->\s*\{\s*if\s*\(InCarSettingsStore\.KEY_SPEED_EDGE_WARNING\.equals\(key\)",
                  "speed-edge warning key handling")
