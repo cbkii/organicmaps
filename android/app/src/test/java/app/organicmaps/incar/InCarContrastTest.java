@@ -37,6 +37,8 @@ public class InCarContrastTest
             final int before = background;
             final int foreground = InCarContrast.foreground(background, surface);
             final int opaque = ColorUtils.compositeColors(background, surface | 0xff000000);
+            assertEquals(opaque, InCarContrast.opaqueOn(background, surface));
+            assertEquals(255, Color.alpha(InCarContrast.opaqueOn(surface, opaque)));
             assertTrue(foreground == Color.BLACK || foreground == Color.WHITE);
             assertTrue(ColorUtils.calculateContrast(foreground, opaque) >= 4.5);
             assertEquals(before, background);

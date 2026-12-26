@@ -196,7 +196,12 @@ class RibbonTest {
    LanesView lanes=new LanesView(); lanes.visibility=hasLanes?View.VISIBLE:View.INVISIBLE;
    a.children.put(R.id.lanes,lanes);
    if(!landscape){a.children.remove(R.id.in_car_nav_guidance_group);a.children.remove(R.id.in_car_nav_immediate_group);}
-   for(var severity:InCarSpeedDisplayPolicy.Severity.values())for(float strength:new float[]{0f,.18f,.5f,.8f,1f}){
+   // Fractional live speed ratios can truncate two opaque alpha channels to FE.
+   // Include the actual 44–50% warning range in addition to the endpoint checks.
+   List<Float> strengths=new ArrayList<>(Arrays.asList(0f,.18f,.5f,.8f,1f));
+   for(int i=0;i<=500;i++)strengths.add((float)(.44+.06*i/500));
+   boolean sawTranslucent=false;
+   for(var severity:InCarSpeedDisplayPolicy.Severity.values())for(float strength:strengths){
     InCarSpeedDisplayPolicy.current=severity;
     renderRibbon(a,false,0);
     int original=a.children.get(R.id.nav_next_next_turn_frame).background;
@@ -208,14 +213,17 @@ class RibbonTest {
     TextView distance=now.findViewById(R.id.distance);
     check(ColorUtils.calculateContrast(label.color,ColorUtils.compositeColors(after.background,a.colors[R.color.bg_cards]|0xff000000))>=4.5);
     check(ColorUtils.calculateContrast(distance.color,ColorUtils.compositeColors(now.background,a.colors[R.color.bg_cards]|0xff000000))>=4.5);
-    check(ColorUtils.calculateContrast(lanes.active,lanes.highlight==0?lanes.background:lanes.highlight)>=4.5);
-    check(ColorUtils.calculateContrast(lanes.inactive,lanes.background)>=3.0);
+    int visibleSurface=ColorUtils.compositeColors(lanes.background,a.colors[R.color.bg_cards]|0xff000000);
+    if((lanes.background>>>24)<255)sawTranslucent=true;
+    check(ColorUtils.calculateContrast(lanes.active,lanes.highlight==0?visibleSurface:lanes.highlight)>=4.5);
+    check(ColorUtils.calculateContrast(lanes.inactive,visibleSurface)>=3.0);
     check(lanes.highlight!=0||ColorUtils.calculateContrast(lanes.active,lanes.inactive)>=1.5);
     check(a.children.get(R.id.in_car_nav_speed).background==0x12345678);
     check(a.children.get(R.id.nav_speed_limit).background==0x12345678);
     renderRibbon(a,false,0);
     check(after.background==original);
    }
+   check(sawTranslucent);
   }
  }
 }
