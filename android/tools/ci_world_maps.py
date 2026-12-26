@@ -24,16 +24,22 @@ def require_emulator(package):
 
 
 def seed():
+    # The job archives stdout as fixtures.txt even when setup aborts.
+    print('stop profileable app', flush=True)
     adb('shell', 'am', 'force-stop', PACKAGE)
     # The clean launch has created the external files directory. The normal
     # World migration path reads file versions and registers these two maps.
     dest = f'/sdcard/Android/data/{PACKAGE}/files'
+    print('check external files directory', flush=True)
     adb('shell', 'test', '-d', dest)
     for name in ('World.mwm', 'WorldCoasts.mwm'):
         local, remote = DATA / name, f'{dest}/{name}'
+        print(f'hash local {name}', flush=True)
         with local.open('rb') as source:
             expected = hashlib.file_digest(source, 'sha256').hexdigest()
+        print(f'push {name}', flush=True)
         adb('push', str(local), remote, timeout=90)
+        print(f'verify remote {name}', flush=True)
         if adb('shell', 'sha256sum', remote, timeout=30).decode().split()[0] != expected:
             raise RuntimeError(f'Incomplete fixture transfer for {name}')
         print(f'{name} {expected}')
@@ -65,6 +71,8 @@ def check(proof, phase):
 
 if __name__ == '__main__':
     package, folder, action = sys.argv[1:]
+    if action == 'seed':
+        print('check CI emulator identity', flush=True)
     require_emulator(package)
     if action == 'seed':
         seed()

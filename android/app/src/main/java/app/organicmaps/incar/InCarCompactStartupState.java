@@ -20,6 +20,7 @@ public final class InCarCompactStartupState
   public synchronized void splash()
   {
     mStage = "SPLASH_OR_SETUP";
+    mResumed = false;
   }
 
   public synchronized void coreReady()
@@ -44,6 +45,9 @@ public final class InCarCompactStartupState
       return;
     mTask = task;
     mResumed = resumed;
+    // A singleTask return through Splash can reuse this Activity without another created().
+    if (resumed)
+      mStage = "MAP_ACTIVITY";
   }
 
   public synchronized void attached(int instance, boolean attached)

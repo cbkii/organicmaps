@@ -40,3 +40,16 @@ class PreparedMapSmokeTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 worlds.require_emulator(worlds.PACKAGE)
             run.assert_called_once_with('shell', 'getprop', 'ro.kernel.qemu')
+
+    def test_failed_fixture_transfer_records_stage_and_stops(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        with TemporaryDirectory() as tmp, patch.object(worlds, 'DATA', Path(tmp)):
+            (Path(tmp) / 'World.mwm').write_bytes(b'fixture')
+            log = StringIO()
+            with patch.object(worlds, 'adb', side_effect=[b'', b'', RuntimeError('transfer')]) as run:
+                with redirect_stdout(log), self.assertRaisesRegex(RuntimeError, 'transfer'):
+                    worlds.seed()
+                self.assertEqual(3, run.call_count)
+                self.assertEqual(['push World.mwm'], log.getvalue().splitlines()[-1:])

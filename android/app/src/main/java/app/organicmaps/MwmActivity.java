@@ -163,6 +163,8 @@ public class MwmActivity extends BaseMwmFragmentActivity
   // Stored both in the saved instance state and, when the core restarts, in the intent itself.
   static final String EXTRA_CONSUMED = "mwm.extra.intent.processed";
   private boolean mIntentConsumed = false;
+  private boolean mRenderingInitialized;
+  private boolean mInCarFragmentsResumed;
   private boolean mPreciseLocationDialogShown = false;
 
   private static final String MAIN_MENU_ID = "MAIN_MENU_BOTTOM_SHEET";
@@ -257,6 +259,7 @@ public class MwmActivity extends BaseMwmFragmentActivity
   @Override
   public void onRenderingCreated()
   {
+    mRenderingInitialized = false;
     if (BuildConfig.IS_IN_CAR)
     {
       app.organicmaps.incar.InCarCompactStartupState.INSTANCE.renderingCreated(System.identityHashCode(this));
@@ -275,6 +278,7 @@ public class MwmActivity extends BaseMwmFragmentActivity
       app.organicmaps.incar.InCarCompactStartupProvider.changed(this);
     }
     notifyInCarRenderingCreated();
+    processPendingInCarIntent();
   }
 
   @Override
@@ -371,6 +375,7 @@ public class MwmActivity extends BaseMwmFragmentActivity
     // is available instead of waiting for another foreground transition.
     resumeInCarLocationIfAllowed();
 
+    mRenderingInitialized = true;
     processIntent();
     migrateOAuthCredentials();
   }
@@ -1128,10 +1133,22 @@ public class MwmActivity extends BaseMwmFragmentActivity
   {
     cancelInCarNavigationCountdown();
     setIntent(intent);
-    mIntentConsumed = false;
+    mIntentConsumed = BuildConfig.IS_IN_CAR && isIntentConsumed(null, intent);
     super.onNewIntent(intent);
     logLocationPromptState("onNewIntent", "warm intent received; location UI unchanged");
-    if (mMapController.isRenderingActive())
+    if (BuildConfig.IS_IN_CAR)
+      processPendingInCarIntent();
+    else if (mMapController.isRenderingActive())
+      processIntent();
+  }
+
+  // A warm VIEW can arrive between surface detach and reattachment. The existing engine
+  // will not repeat initialization. Resume and surface restoration can happen in either
+  // order, so both consult the same current intent and processIntent's one-shot claim.
+  private void processPendingInCarIntent()
+  {
+    if (mInCarFragmentsResumed && mRenderingInitialized && !mIntentConsumed && !isFinishing() && !isDestroyed()
+        && mMapController.isRenderingActive())
       processIntent();
   }
 
@@ -1181,6 +1198,11 @@ public class MwmActivity extends BaseMwmFragmentActivity
   {
     super.onResumeFragments();
     RoutingController.get().restore();
+    if (BuildConfig.IS_IN_CAR)
+    {
+      mInCarFragmentsResumed = true;
+      processPendingInCarIntent();
+    }
   }
 
   @Override
@@ -1269,6 +1291,7 @@ public class MwmActivity extends BaseMwmFragmentActivity
   @Override
   protected void onPause()
   {
+    mInCarFragmentsResumed = false;
     app.organicmaps.incar.InCarCompactStartupProvider.cancelHomeReturn(this);
     if (BuildConfig.IS_IN_CAR)
     {

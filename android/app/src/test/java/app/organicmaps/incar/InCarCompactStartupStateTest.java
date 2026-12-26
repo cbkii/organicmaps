@@ -43,6 +43,31 @@ public class InCarCompactStartupStateTest
   }
 
   @Test
+  public void warmMapReclaimsItsStageOnlyWhenTheCurrentOwnerResumes()
+  {
+    final InCarCompactStartupState state = new InCarCompactStartupState();
+    state.coreReady();
+    state.created(1, 8);
+    state.activity(1, 8, true);
+    state.renderingCreated(1);
+    state.nativeReady(1);
+    state.surface(1, 320, 640);
+    assertTrue(state.ready());
+    state.splash();
+    assertFalse(state.ready());
+    state.activity(2, 9, true);
+    state.activity(1, 8, false);
+    assertTrue("SPLASH_OR_SETUP".equals(state.row()[0]));
+    state.attached(1, false);
+    state.activity(1, 8, true);
+    assertTrue("MAP_ACTIVITY".equals(state.row()[0]));
+    assertFalse(state.ready());
+    state.attached(1, true);
+    state.surface(1, 640, 320);
+    assertTrue(state.ready());
+  }
+
+  @Test
   public void taskAndNativeEngineAloneDoNotProveUsableRendering()
   {
     final InCarCompactStartupState state = new InCarCompactStartupState();
