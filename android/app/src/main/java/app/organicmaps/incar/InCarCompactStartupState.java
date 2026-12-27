@@ -74,12 +74,18 @@ public final class InCarCompactStartupState
       mNative = true;
   }
 
-  public synchronized void surface(int instance, int width, int height)
+  /** Rechecking identical geometry while waiting for a frame does not change the launcher snapshot. */
+  public synchronized boolean surface(int instance, int width, int height)
   {
     if (mActivity != instance)
-      return;
-    mWidth = Math.max(0, width);
-    mHeight = Math.max(0, height);
+      return false;
+    final int w = Math.max(0, width);
+    final int h = Math.max(0, height);
+    if (mWidth == w && mHeight == h)
+      return false;
+    mWidth = w;
+    mHeight = h;
+    return true;
   }
 
   public synchronized void presentationRequired(int instance)
@@ -103,6 +109,12 @@ public final class InCarCompactStartupState
   {
     return mCore && mNative && mResumed && mAttached && mWidth > 0 && mHeight > 0
  && (!mPresentationRequired || mPresented);
+  }
+
+  /** Only a confirmed frame on the current ready Activity separates two independent stalls. */
+  public synchronized boolean presentationConfirmed(int instance)
+  {
+    return mActivity == instance && mPresentationRequired && mPresented && ready();
   }
 
   /** Only an observed, attached surface owned by this Activity can request frame recovery. */

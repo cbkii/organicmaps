@@ -344,12 +344,10 @@ public final class InCarWindowGeometryCoordinator
                            mapView.getLastAppliedSurfaceWidth(), mapView.getLastAppliedSurfaceHeight());
       if (status.isConverged())
       {
-        if (activity instanceof app.organicmaps.MwmActivity)
-        {
-          app.organicmaps.incar.InCarCompactStartupState.INSTANCE.surface(
-              System.identityHashCode(activity), observation.expectedWidth, observation.expectedHeight);
+        if (activity instanceof app.organicmaps.MwmActivity
+            && app.organicmaps.incar.InCarCompactStartupState.INSTANCE.surface(
+                System.identityHashCode(activity), observation.expectedWidth, observation.expectedHeight))
           app.organicmaps.incar.InCarCompactStartupProvider.changed(activity);
-        }
         Logger.d(TAG, "Window geometry converged: epoch=" + observation.geometryEpoch + " generation=" + generation
                           + " size=" + observation.expectedWidth + "x" + observation.expectedHeight);
         verifyPresentation(activity, observation, mapView, generation);
@@ -388,10 +386,22 @@ public final class InCarWindowGeometryCoordinator
     if (content == null)
       return;
     // Unsupported presentation observation is unknown, never evidence to disturb a healthy renderer.
-    if (!(activity instanceof app.organicmaps.MwmActivity)
-        || !app.organicmaps.incar.InCarCompactStartupState.INSTANCE.presentationPending(
-            System.identityHashCode(activity)))
+    if (!(activity instanceof app.organicmaps.MwmActivity))
       return;
+    final int instance = System.identityHashCode(activity);
+    final var startup = app.organicmaps.incar.InCarCompactStartupState.INSTANCE;
+    if (!startup.presentationPending(instance))
+    {
+      // A later stall can happen without a size change or a new resume. End this wait only
+      // after a real frame, never on detach, an old Activity or a repeated layout callback.
+      if (observation.presentationWaitStarted >= 0 && startup.presentationConfirmed(instance))
+      {
+        observation.presentationWaitStarted = -1;
+        observation.nativeReapplyAttempted = false;
+        observation.surfaceReattachAttempted = false;
+      }
+      return;
+    }
     final long now = SystemClock.uptimeMillis();
     if (observation.presentationWaitStarted < 0)
       observation.presentationWaitStarted = now;

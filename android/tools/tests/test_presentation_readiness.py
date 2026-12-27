@@ -20,11 +20,15 @@ public class PresentationTest {
     var state=new InCarCompactStartupState();
     state.created(7,42);state.coreReady();state.nativeReady(7);
     state.attached(7,true);state.surface(7,800,480);state.activity(7,42,true);
+    check(!state.surface(7,800,480));check(!state.surface(8,100,200));
+    check(!state.presentationConfirmed(7));
     check(!state.presentationPending(7)); // Unsupported frame evidence does not authorise recovery.
     state.presentationRequired(7);check(!state.ready());check(state.presentationPending(7));
     check(!state.presentationPending(8)); // A replaced Activity cannot recover this surface.
     state.presentation(7,true,2);check(state.ready());check(!state.presentationPending(7));
-    state.presentation(7,false,2);check(!state.ready());
+    check(state.presentationConfirmed(7));check(!state.presentationConfirmed(8));
+    check(state.surface(7,900,480));check(!state.surface(7,900,480));check(state.surface(7,800,480));
+    state.presentation(7,false,2);check(!state.ready());check(!state.presentationConfirmed(7));
     state.activity(7,42,true);check(!state.ready());
     state.presentation(7,true,1);check(!state.ready());
     state.presentation(7,true,3);check(state.ready());

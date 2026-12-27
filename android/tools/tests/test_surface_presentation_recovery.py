@@ -58,7 +58,7 @@ public android.content.Intent getIntent(){return null;}public boolean isInMultiW
             'app/organicmaps/R.java': 'package app.organicmaps;public class R {public static class id {public static int map=2,map_container=3;}}',
             'app/organicmaps/MwmActivity.java': 'package app.organicmaps;public class MwmActivity extends androidx.fragment.app.FragmentActivity {}',
             'app/organicmaps/util/InCarVisuals.java': 'package app.organicmaps.util;public class InCarVisuals {public enum TransitionReason {RESUME,WINDOW_FOCUS,CONFIGURATION}public static void reconcile(Object a,TransitionReason r){}public static void release(Object a){}}',
-            'app/organicmaps/incar/InCarCompactStartupProvider.java': 'package app.organicmaps.incar;public class InCarCompactStartupProvider {public static void changed(Object a){}}',
+            'app/organicmaps/incar/InCarCompactStartupProvider.java': 'package app.organicmaps.incar;public class InCarCompactStartupProvider {public static int changes;public static void changed(Object a){changes++;}}',
             'app/organicmaps/sdk/util/log/Logger.java': 'package app.organicmaps.sdk.util.log;public class Logger {public static void d(String t,String s){}public static void w(String t,String s){}public static void i(String t,String s){}}',
             'app/organicmaps/sdk/MapView.java': '''package app.organicmaps.sdk;
 public class MapView extends android.view.View {
@@ -78,6 +78,7 @@ static void check(boolean v){if(!v)throw new AssertionError();}
 public static void main(String[] args){
 MwmActivity a=start(true);View.drain(1499);check(a.map.reapply==0&&a.map.reattach==0);
 View.drain(2900);check(a.map.reapply==1&&a.map.reattach==0);View.drain(10000);check(a.map.reapply==1&&a.map.reattach==1);
+int pendingSignals=InCarCompactStartupProvider.changes;
 // Additional presentation/layout notifications must not re-arm this geometry epoch.
 InCarWindowGeometryCoordinator.onPresentationChanged(a);View.drain(15000);check(a.map.reapply==1&&a.map.reattach==1);InCarWindowGeometryCoordinator.release(a);
 a=start(false);View.drain(10000);check(a.map.reapply==0&&a.map.reattach==0);InCarWindowGeometryCoordinator.release(a);
@@ -88,6 +89,26 @@ a=start(true);View.drain(1000);a.map.surface.valid=false;View.drain(10000);check
 a=start(true);View.drain(1000);InCarWindowGeometryCoordinator.release(a);View.drain(10000);check(a.map.reapply==0&&a.map.reattach==0);
 a=start(true);View.drain(1000);a.destroyed=true;View.drain(10000);check(a.map.reapply==0&&a.map.reattach==0);
 a=start(true);View.drain(1000);state.created(123,43);View.drain(10000);check(a.map.reapply==0&&a.map.reattach==0);InCarWindowGeometryCoordinator.release(a);
+// A successful, observed frame separates two stalls at exactly the same task and size.
+a=start(true);int owner=System.identityHashCode(a);state.coreReady();state.activity(owner,42,true);
+View.drain(4800);check(a.map.reapply==1&&a.map.reattach==1);
+state.presentation(owner,true,10);InCarWindowGeometryCoordinator.onPresentationChanged(a);
+View.drain(15000);check(state.ready());
+state.presentation(owner,false,11);InCarWindowGeometryCoordinator.onPresentationChanged(a);
+View.drain(15900);check(!state.ready());check(a.map.reapply==1&&a.map.reattach==1);
+state.presentation(owner,true,10);InCarWindowGeometryCoordinator.onPresentationChanged(a);
+View.drain(20000);
+if(a.map.reapply!=2||a.map.reattach!=2||pendingSignals!=2)
+  throw new AssertionError("two separate stalls: reapply="+a.map.reapply+" reattach="+a.map.reattach+" first stall signals="+pendingSignals);
+InCarWindowGeometryCoordinator.release(a);
+// An early first frame must not make a much later stall time out on its first check.
+a=start(true);owner=System.identityHashCode(a);state.activity(owner,42,true);
+View.drain(500);state.presentation(owner,true,1);InCarWindowGeometryCoordinator.onPresentationChanged(a);
+View.drain(9000);check(state.ready());
+state.presentation(owner,false,2);InCarWindowGeometryCoordinator.onPresentationChanged(a);
+View.drain(10300);check(a.map.reapply==0&&a.map.reattach==0);
+View.drain(11100);check(a.map.reapply==1&&a.map.reattach==0);
+InCarWindowGeometryCoordinator.release(a);
 System.out.println("PASS actual coordinator frame wait, bounded methods, unknown evidence, recovery, pause, invalid surface, release, destroy and replacement");
 }}
 ''',
