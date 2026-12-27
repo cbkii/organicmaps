@@ -120,17 +120,28 @@ Extrapolator::Extrapolator(ExtrapolatedLocationUpdateFn const & update)
   , m_extrapolatedLocationUpdate(update)
 {}
 
-void Extrapolator::OnLocationUpdate(location::GpsInfo const & gpsInfo)
+void Extrapolator::OnLocationUpdate(location::GpsInfo const & gpsInfo, bool deliverNow)
 {
   uint64_t generation;
+  bool predict;
   {
     std::lock_guard<std::mutex> guard(m_mutex);
     m_beforeLastGpsInfo = m_lastGpsInfo;
     m_lastGpsInfo = gpsInfo;
     generation = ++m_generation;
+    predict = m_isEnabled;
+  }
+  if (deliverNow)
+  {
+    if (!gpsInfo.IsValid())
+      return;
+    // The callback may invalidate this session. Never hold the pair mutex across it.
+    m_extrapolatedLocationUpdate(gpsInfo);
+    if (!predict)
+      return;
   }
   GetPlatform().RunTask(Platform::Thread::Background,
-                        [this, generation] { ExtrapolatedLocationUpdate(generation, 0); });
+                        [this, generation, deliverNow] { ExtrapolatedLocationUpdate(generation, 0, deliverNow); });
 }
 
 void Extrapolator::Reset()
@@ -147,7 +158,7 @@ void Extrapolator::Enable(bool enabled)
   m_isEnabled = enabled;
 }
 
-void Extrapolator::ExtrapolatedLocationUpdate(uint64_t generation, uint64_t elapsedMs)
+void Extrapolator::ExtrapolatedLocationUpdate(uint64_t generation, uint64_t elapsedMs, bool alreadyDelivered)
 {
   location::GpsInfo gpsInfo;
   bool const predicted = elapsedMs != 0;
@@ -160,18 +171,22 @@ void Extrapolator::ExtrapolatedLocationUpdate(uint64_t generation, uint64_t elap
     // Validate the pair once. Any replacement of either fix invalidates this generation.
     continuePrediction =
         m_isEnabled && (predicted || AreCoordsGoodForExtrapolation(m_beforeLastGpsInfo, m_lastGpsInfo));
-    gpsInfo = predicted ? LinearExtrapolation(m_beforeLastGpsInfo, m_lastGpsInfo, elapsedMs) : m_lastGpsInfo;
+    if (!alreadyDelivered)
+      gpsInfo = predicted ? LinearExtrapolation(m_beforeLastGpsInfo, m_lastGpsInfo, elapsedMs) : m_lastGpsInfo;
   }
 
-  GetPlatform().RunTask(Platform::Thread::Gui, [this, gpsInfo, generation, predicted]
+  if (!alreadyDelivered)
   {
+    GetPlatform().RunTask(Platform::Thread::Gui, [this, gpsInfo, generation, predicted]
     {
-      std::lock_guard<std::mutex> guard(m_mutex);
-      if (generation != m_generation || (predicted && !m_isEnabled))
-        return;
-    }
-    m_extrapolatedLocationUpdate(gpsInfo);
-  });
+      {
+        std::lock_guard<std::mutex> guard(m_mutex);
+        if (generation != m_generation || (predicted && !m_isEnabled))
+          return;
+      }
+      m_extrapolatedLocationUpdate(gpsInfo);
+    });
+  }
 
   uint64_t const nextMs = elapsedMs + kExtrapolationPeriodMs;
   if (continuePrediction && nextMs < kMaxExtrapolationTimeMs)

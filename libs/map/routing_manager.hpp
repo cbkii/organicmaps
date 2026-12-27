@@ -239,6 +239,7 @@ public:
   void OnNeedMoreMaps(uint64_t routeId, storage::CountriesSet const & absentCountries);
   void OnRemoveRoute(routing::RouterResultCode code);
   void OnRoutePointPassed(RouteMarkType type, size_t intermediateIndex);
+  void SetImmediateGuidanceUpdates(bool enabled) { m_immediateGuidanceUpdates = enabled; }
   void OnLocationUpdate(location::GpsInfo const & info);
   void ResetFreeDrivingLocationSession();
 
@@ -363,6 +364,7 @@ private:
 
   BookmarkManager * m_bmManager = nullptr;
   extrapolation::Extrapolator m_extrapolator;
+  bool m_immediateGuidanceUpdates = false;
 
   std::vector<dp::DrapeID> m_drapeSubroutes;
   mutable std::mutex m_drapeSubroutesMutex;

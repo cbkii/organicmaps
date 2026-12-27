@@ -492,7 +492,7 @@ void RoutingManager::OnLocationUpdate(location::GpsInfo const & info)
     m_routingSession.ObserveFreeDrivingLocation(info);
   else
     m_routingSession.ResetFreeDrivingRoadGraphMatch();
-  m_extrapolator.OnLocationUpdate(info);
+  m_extrapolator.OnLocationUpdate(info, m_immediateGuidanceUpdates && IsRoutingFollowing());
 }
 
 void RoutingManager::ResetFreeDrivingLocationSession()

@@ -457,7 +457,24 @@ public class NavigationService extends Service implements LocationListener
   @RequiresPermission(anyOf = {ACCESS_COARSE_LOCATION, ACCESS_FINE_LOCATION})
   public void onLocationUpdated(@NonNull Location location)
   {
-    // Ignore any pending notifications when service is being stopping.
+    if (!Config.isInCar())
+      updateGuidance();
+  }
+
+  @Override
+  @RequiresPermission(anyOf = {ACCESS_COARSE_LOCATION, ACCESS_FINE_LOCATION})
+  public void onLocationUpdatedNative(@NonNull Location location)
+  {
+    // Only real provider observations reach this boundary. On InCar the
+    // matching route update completes before the native call returns.
+    if (Config.isInCar())
+      updateGuidance();
+  }
+
+  @RequiresPermission(anyOf = {ACCESS_COARSE_LOCATION, ACCESS_FINE_LOCATION})
+  private void updateGuidance()
+  {
+    // Ignore pending observations while the service is stopping.
     final RoutingController routingController = RoutingController.get();
     if (!routingController.isNavigating())
       return;

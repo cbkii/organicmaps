@@ -43,7 +43,9 @@ public:
   /// \param update is a function which is called with params according to extrapolated position.
   /// |update| will be called on gui thread.
   explicit Extrapolator(ExtrapolatedLocationUpdateFn const & update);
-  void OnLocationUpdate(location::GpsInfo const & gpsInfo);
+  // A GUI caller that immediately reads route guidance can request the real
+  // observation inline. Predictions remain delayed and generation-fenced.
+  void OnLocationUpdate(location::GpsInfo const & gpsInfo, bool deliverNow = false);
   // @TODO(bykoianko) Gyroscope information should be taken into account as well for calculation
   // extrapolated position.
 
@@ -51,7 +53,7 @@ public:
   void Reset();
 
 private:
-  void ExtrapolatedLocationUpdate(uint64_t generation, uint64_t elapsedMs);
+  void ExtrapolatedLocationUpdate(uint64_t generation, uint64_t elapsedMs, bool alreadyDelivered = false);
 
   bool m_isEnabled;
   std::mutex m_mutex;

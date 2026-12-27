@@ -8,12 +8,14 @@
 
 namespace
 {
-void ConfigureInCarFreeDrivingRoadSnap()
+void ConfigureInCarLocation()
 {
   if (!g_framework || !android::Platform::Instance().IsInCar())
     return;
 
   auto & routingManager = g_framework->NativeFramework()->GetRoutingManager();
+  // InCar reads turn notifications when the provider's JNI call returns.
+  routingManager.SetImmediateGuidanceUpdates(true);
   auto & routingSession = routingManager.RoutingSession();
   auto const * dataSource = &g_framework->NativeFramework()->GetDataSource();
 
@@ -55,7 +57,7 @@ JNIEXPORT void Java_app_organicmaps_sdk_OrganicMaps_nativeInitFramework(JNIEnv *
       jmethodID const methodId = jni::GetMethodID(env, *onComplete, "run", "()V");
       env->CallVoidMethod(*onComplete, methodId);
     }));
-    ConfigureInCarFreeDrivingRoadSnap();
+    ConfigureInCarLocation();
   }
 }
 

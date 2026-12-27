@@ -216,6 +216,21 @@ class LocationAcquisitionTests(unittest.TestCase):
               public static boolean isFromGpsProvider(android.location.Location l){return "gps".equals(l.getProvider());}
               public static boolean isAccuracySatisfied(android.location.Location l){return true;}
               public static boolean isLocationBetterThanLast(android.location.Location n,android.location.Location o){return true;} }"""
+        service = (ROOT / 'android/libs/routing/src/main/java/app/organicmaps/routing/NavigationService.java').read_text()
+
+        def location_callback(name):
+            start = service.index('  public void ' + name + '(')
+            return service[start:service.index('\n  }', start) + 4]
+
+        stubs['Guidance.java'] = """
+            import android.location.Location;
+            import androidx.annotation.NonNull;
+            import app.organicmaps.sdk.location.*;
+            class Guidance implements LocationListener {
+              static class Config {static boolean car=true;static boolean isInCar(){return car;}}
+              int reports, observed;
+              void updateGuidance(){reports++;observed=LocationState.nativeFixes;}
+        """ + location_callback('onLocationUpdated') + location_callback('onLocationUpdatedNative') + '}'
         stubs['Harness.java'] = stubs['Harness.java'].replace('System.out.println(', """
                 provider.stop(); android.os.Handler.tasks.clear();
                 Context hc=new Context(); hc.manager.failed.addAll(java.util.List.of("gps","network"));
@@ -230,11 +245,24 @@ class LocationAcquisitionTests(unittest.TestCase):
                 int registered=hc.manager.requested.size();
                 android.os.Handler.advance(1_200_000); check(registered==hc.manager.requested.size());
                 int nativeBefore=LocationState.nativeFixes;
+                Guidance service=new Guidance();
+                helper.addListener(service);
                 Location stale=new Location(); stale.nanos=android.os.SystemClock.elapsedRealtimeNanos()-31_000_000_000L;
                 helper.onLocationChanged(stale); check(LocationState.nativeFixes==nativeBefore);
                 Location live=new Location(); live.nanos=android.os.SystemClock.elapsedRealtimeNanos();
                 helper.onLocationChanged(live); check(LocationState.nativeFixes==nativeBefore+1);
                 helper.onLocationChanged(live); check(LocationState.nativeFixes==nativeBefore+1);
+                check(service.reports==1 && service.observed==nativeBefore+1);
+                helper.removeListener(service);
+                Guidance cached=new Guidance();
+                helper.addListener(cached);
+                check(cached.reports==1 && cached.observed==nativeBefore+1);
+                helper.removeListener(cached);
+                Guidance.Config.car=false;
+                Guidance phone=new Guidance();
+                phone.onLocationUpdated(live); check(phone.reports==1);
+                phone.onLocationUpdatedNative(live); check(phone.reports==1);
+                Guidance.Config.car=true;
                 check(helper.getAcquisitionState()==LocationHelper.AcquisitionState.FIX_RECEIVED);
                 int probes=LocationUtils.probes;
                 for(int tick=0;tick<10;tick++) check(helper.getAcquisitionStateSnapshot()==LocationHelper.AcquisitionState.FIX_RECEIVED);

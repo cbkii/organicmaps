@@ -71,4 +71,50 @@ int main()
   owner.Enable(false);
   tasks.Drain();
   assert(times.size() == 4 && times.back() == 26.0);
+
+  // Active InCar guidance reads route progress on return from the real observation.
+  // A final fix before a signal gap cannot depend on either task queue being drained.
+  times.clear();
+  fix.m_timestamp = 30.0;
+  owner.OnLocationUpdate(fix, true);
+  assert(times == std::vector<double>{30.0} && tasks.queue.empty());
+  owner.Enable(true);
+  fix.m_timestamp = 34.0;
+  owner.OnLocationUpdate(fix, true);
+  assert(times.size() == 2 && times.back() == 34.0);
+  tasks.Drain();
+  assert(times.size() == 2);
+  auto const before = tasks.delays;
+  fix.m_timestamp = 35.0;
+  fix.m_longitude = 0.0002;
+  owner.OnLocationUpdate(fix, true);
+  assert(times.size() == 3 && times.back() == 35.0);
+  tasks.Drain();
+  assert(times.size() == 2 + ticks && tasks.delays == before + ticks - 1);
+  for (size_t i = 0; i < ticks; ++i)
+    assert(std::abs(times[2 + i] - (35.0 + i * 0.2)) < 1e-6);
+
+  // Reset retires queued predictions but not the observation already delivered.
+  times.clear();
+  fix.m_timestamp = 36.0;
+  fix.m_longitude = 0.0003;
+  owner.OnLocationUpdate(fix, true);
+  tasks.Step();
+  owner.Reset();
+  tasks.Drain();
+  assert(times == std::vector<double>{36.0});
+  owner.OnLocationUpdate({}, true);
+  tasks.Drain();
+  assert(times.size() == 1);
+
+  // A route callback can reset or replace its generation. Never call it under the fix lock.
+  size_t calls = 0;
+  Extrapolator reentrant([&](location::GpsInfo const &) {
+    ++calls;
+    reentrant.Reset();
+  });
+  reentrant.Enable(true);
+  reentrant.OnLocationUpdate(fix, true);
+  tasks.Drain();
+  assert(calls == 1);
 }
