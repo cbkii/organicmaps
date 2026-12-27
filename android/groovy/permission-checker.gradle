@@ -24,15 +24,15 @@ abstract class CheckApkPermissions extends DefaultTask {
     // Get permissions from APK
     def output = new ByteArrayOutputStream()
     def errorOutput = new ByteArrayOutputStream()
-    execOperations.exec { spec ->
+    def result = execOperations.exec { spec ->
       spec.commandLine(aapt2Executable.get().absolutePath)
       spec.args("dump", "permissions", apkFile.absolutePath)
       spec.ignoreExitValue = true
       spec.standardOutput = output
       spec.errorOutput = errorOutput
     }
-    if (errorOutput.size() > 0) {
-      throw new GradleException("Error running aapt2: \n${errorOutput.toString('UTF-8')}")
+    if (result.exitValue != 0 || errorOutput.size() > 0) {
+      throw new GradleException("Error running aapt2 (exit ${result.exitValue}): \n${errorOutput.toString('UTF-8')}")
     }
     def permissions = output.toString('UTF-8')
 
@@ -96,7 +96,11 @@ ext.registerCheckApkPermissionsTasks = { Project project, allowedPermissions ->
       task.allowedPermissions = project.objects.listProperty(Pattern).value(
           variantAllowedPermissions.collect { it instanceof Pattern ? it : Pattern.compile(it) }
       )
-      task.aapt2Executable = project.androidComponents.sdkComponents.aapt2.get().executable.getAsFile()
+      // Use the same tool as packaging on builders that supply a host-specific
+      // AAPT2. Asking the SDK for its default here resolves a second binary.
+      def overridePath = project.providers.gradleProperty("android.aapt2FromMavenOverride").orNull
+      task.aapt2Executable = overridePath == null ?
+          project.androidComponents.sdkComponents.aapt2.get().executable.getAsFile() : project.file(overridePath)
     }
 
     // Automatically run after assemble<Variant> when such task exists.
