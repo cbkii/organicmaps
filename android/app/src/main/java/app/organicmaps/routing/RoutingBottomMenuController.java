@@ -648,7 +648,11 @@ final class RoutingBottomMenuController
     // Clear elevation preview marker before saving.
     mRouteElevationChartController.clearSelection();
     Framework.nativeRouteRemoveElevationActivePoint();
-    Framework.nativeSaveRoute();
+    if (!Framework.nativeSaveRoute())
+    {
+      Toast.makeText(mContext, R.string.route_save_failed, Toast.LENGTH_SHORT).show();
+      return;
+    }
     RoutingController.get().setRouteSaved();
     setSaveButtonEnabled(false);
   }

@@ -7,7 +7,8 @@ import unittest
 from test_compact_startup import has_compiler
 
 
-SDK = Path(__file__).resolve().parents[2] / 'sdk/src/main/java/app/organicmaps/sdk'
+ANDROID = Path(__file__).resolve().parents[2]
+SDK = ANDROID / 'sdk/src/main/java/app/organicmaps/sdk'
 
 
 def source(name):
@@ -127,6 +128,53 @@ PROBE = '''public class RouteProbe {
 
 
 class RouteDeliveryTest(unittest.TestCase):
+    @unittest.skipUnless(has_compiler(), 'Java 17 compiler unavailable')
+    def test_save_failure_allows_retry(self):
+        menu = ANDROID / 'app/src/main/java/app/organicmaps/routing/RoutingBottomMenuController.java'
+        probe = '''public class SaveProbe {
+  static class Framework {
+    static int calls;
+    static boolean nativeSaveRoute(){return ++calls == 2;}
+    static void nativeRouteRemoveElevationActivePoint(){}
+  }
+  static class RoutingController {
+    static final RoutingController instance = new RoutingController();
+    static RoutingController get(){return instance;}
+    boolean built, saved;
+    boolean isBuilt(){return built;}
+    void setRouteSaved(){saved=true;}
+  }
+  static class R {static class string {static int route_save_failed;}}
+  static class Toast {
+    static int shown, LENGTH_SHORT;
+    static Toast makeText(Object c,int id,int d){return new Toast();}
+    void show(){shown++;}
+  }
+  Object mContext;
+  SaveProbe mRouteElevationChartController = this;
+  void clearSelection(){}
+  boolean enabled=true;
+  void setSaveButtonEnabled(boolean enable){enabled=enable;}
+''' + method(menu.read_text(), 'private void saveRoute()') + '''
+  public static void main(String[] args){
+    var menu = new SaveProbe();
+    var route = RoutingController.get();
+    menu.saveRoute();
+    if(Framework.calls!=0 || Toast.shown!=0)throw new AssertionError("no route");
+    route.built=true;
+    menu.saveRoute();
+    if(route.saved || !menu.enabled || Toast.shown!=1)throw new AssertionError("failed save");
+    menu.saveRoute();
+    if(!route.saved || menu.enabled || Toast.shown!=1)throw new AssertionError("retry");
+  }
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            harness = Path(tmp) / 'SaveProbe.java'
+            harness.write_text(probe)
+            subprocess.run(['javac', '--release', '17', str(harness)], check=True, timeout=30)
+            subprocess.run(['java', '-cp', tmp, 'SaveProbe'], check=True, timeout=10)
+
     @unittest.skipUnless(has_compiler(), 'Java 17 compiler unavailable')
     def test_edits_warnings_and_host_handoffs(self):
         with tempfile.TemporaryDirectory() as tmp:

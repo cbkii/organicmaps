@@ -1,4 +1,4 @@
-"""Compile entire production owners, rather than extracting/reimplementing methods.
+"""Compile production owners and selected routing methods against controlled boundaries.
 
 The queue and course tests use their real headers and retained tests. AsyncRouter uses
 controlled domain/platform boundaries to execute its real worker, mutexes, request and
@@ -191,6 +191,14 @@ inline Platform & GetPlatform() { static Platform platform; return platform; }
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text)
             self.build(root, [SUPPORT / 'async_router_owner.cpp', ROOT / 'libs/routing/async_router.cpp'])
+
+    def test_save_route_requires_both_editable_marks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            router = (ROOT / 'libs/map/routing_manager.cpp').read_text()
+            begin = router.index('kml::TrackId RoutingManager::SaveRoute()')
+            (root / 'save_route.inc').write_text(router[begin:router.index('\n}', begin) + 2])
+            self.build(root, [SUPPORT / 'save_route.cpp'], ['-D_GLIBCXX_ASSERTIONS'])
 
     def test_cross_map_search_balance_and_short_circuit(self):
         with tempfile.TemporaryDirectory() as tmp:

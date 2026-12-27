@@ -1397,6 +1397,11 @@ static std::string GetNameFromPoint(RouteMarkData const & rmd)
 
 kml::TrackId RoutingManager::SaveRoute()
 {
+  auto const routePoints = GetRoutePoints();
+  // RemoveRoutePoints() leaves the built route valid after clearing its editable marks.
+  if (routePoints.size() < 2)
+    return kml::kInvalidTrackId;
+
   RouteJunctions junctions;
   if (!RoutingSession().GetRouteJunctionPoints(junctions))
     return kml::kInvalidTrackId;
@@ -1404,7 +1409,6 @@ kml::TrackId RoutingManager::SaveRoute()
   base::Unique(junctions, [](geometry::PointWithAltitude const & p1, geometry::PointWithAltitude const & p2)
   { return AlmostEqualAbs(p1, p2, kMwmPointAccuracy); });
 
-  auto const routePoints = GetRoutePoints();
   std::string const from = GetNameFromPoint(routePoints.front());
   std::string const to = GetNameFromPoint(routePoints.back());
 
