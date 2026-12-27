@@ -481,7 +481,13 @@ void MyPositionController::OnLocationUpdate(location::GpsInfo const & info, bool
     m_autoScale2d = m_autoScale3d = kUnknownAutoZoom;
   }
 
-  if (driving_policy::ShouldHoldFreeDrivingCamera(m_isInRouting, m_isDrivingView, m_isPositionAssigned, info.HasSpeed(),
+  // LoseLocation keeps the last coordinates for display continuity. A nearby
+  // first fix must still restore the mode and publish a visible position.
+  bool const stale = m_positionIsObsolete || (m_lastRecenterObservationNanos > 0 &&
+                                              observationNanos - m_lastRecenterObservationNanos >=
+                                                  static_cast<int64_t>(kMaxUpdateLocationInvervalSec * 1.0e9));
+  if (!stale && IsModeHasPosition() &&
+      driving_policy::ShouldHoldFreeDrivingCamera(m_isInRouting, m_isDrivingView, m_isPositionAssigned, info.HasSpeed(),
                                                   info.m_speed, displacementMeters, info.m_horizontalAccuracy))
   {
     // Keep position jitter out of the camera, but accuracy and zoom belong to the latest
@@ -614,7 +620,6 @@ void MyPositionController::RefreshLocationFreshness(location::GpsInfo const & in
   {
     m_lastLocationTimestamp = info.m_timestamp;
     m_updateLocationTimer.Reset();
-    ResetNotification(m_updateLocationNotifyId);
   }
   if (m_recenterDeadlineNanos != 0)
   {
@@ -1155,14 +1160,29 @@ void MyPositionController::CheckBlockAutoZoom()
 
 void MyPositionController::CheckUpdateLocation()
 {
-  if (!m_positionIsObsolete)
+  if (m_positionIsObsolete || !IsModeHasPosition())
+    return;
+  double const remaining = kMaxUpdateLocationInvervalSec - m_updateLocationTimer.ElapsedSeconds();
+  if (remaining <= 0.0)
   {
-    CHECK_ON_TIMEOUT(m_updateLocationNotifyId, kMaxUpdateLocationInvervalSec, CheckUpdateLocation);
-    if (m_updateLocationTimer.ElapsedSeconds() >= kMaxUpdateLocationInvervalSec)
+    m_positionIsObsolete = true;
+    m_autoScale2d = m_autoScale3d = kUnknownAutoZoom;
+    return;
+  }
+
+  // Invalidating a notification ID doesn't cancel its render-thread wakeup.
+  // Keep one outstanding wake and check the age of the latest accepted fix then.
+  if (m_updateLocationNotifyId == DrapeNotifier::kInvalidId)
+  {
+    auto const delay = std::chrono::ceil<std::chrono::milliseconds>(std::chrono::duration<double>(remaining));
+    m_updateLocationNotifyId =
+        m_notifier->Notify(ThreadsCommutator::RenderThread, delay, false /* repeating */, [this](uint64_t id)
     {
-      m_positionIsObsolete = true;
-      m_autoScale2d = m_autoScale3d = kUnknownAutoZoom;
-    }
+      if (id != m_updateLocationNotifyId)
+        return;
+      m_updateLocationNotifyId = DrapeNotifier::kInvalidId;
+      CheckUpdateLocation();
+    });
   }
 }
 

@@ -265,6 +265,10 @@ class RibbonTest {
                                     "void MyPositionController::OnLocationUpdate(")
         # Execute the production acceptance/hold prefix, before unrelated animation/rendering.
         prefix = body[:body.index("  bool const isMovingFast")]
+        production = controls.read("libs/drape_frontend/my_position_controller.cpp")
+        lose = controls.method_body(production, "void MyPositionController::LoseLocation(")
+        visible = controls.method_body(production, "bool MyPositionController::IsModeHasPosition(")
+        stale = re.search(r"double const kMaxUpdateLocationInvervalSec = [^;]+;", production).group(0)
         source = r'''
 #include "drape_frontend/my_position_driving_policy.hpp"
 #include <cmath>
@@ -278,7 +282,9 @@ Point FromLatLon(double x,double y) { return {x,y}; }
 double DistanceOnEarth(Point a,Point b) { return std::abs(a.x-b.x); }
 Rect MetersToXY(double,double,double) { return {}; }
 }
-namespace location { struct GpsInfo {
+namespace location {
+enum Mode { PendingPosition, NotFollowNoPosition, Follow, FollowAndRotate, NotFollow };
+struct GpsInfo {
  double m_monotonicTimestamp=20,m_timestamp=20,m_latitude=42,m_longitude=0;
  double m_horizontalAccuracy=5,m_speed=1;
  bool HasMonotonicTimestamp() const { return m_monotonicTimestamp>0; }
@@ -286,8 +292,16 @@ namespace location { struct GpsInfo {
 }; }
 
 constexpr double kUnknownAutoZoom=-1;
+''' + stale + r'''
 struct Owner {
  bool m_isInRouting=false,m_isDrivingView=true,m_isPositionAssigned=true;
+ bool m_positionIsObsolete=false;
+ location::Mode m_mode=location::FollowAndRotate;
+ void ChangeMode(location::Mode m){m_mode=m;}
+ Point Position(){return m_position;}
+ struct Listener {void PositionChanged(Point,bool){}} *m_listener=nullptr;
+ void LoseLocation(){''' + lose + r'''}
+ bool IsModeHasPosition()const{''' + visible + r'''}
  bool m_hasLastHeldDrivingPosition=false;
  int64_t m_lastRecenterObservationNanos=19000000000;
  Point m_position{41,0},m_lastHeldDrivingPosition;
@@ -328,6 +342,19 @@ int main() {
  fix.m_latitude=atStop+9; fix.m_monotonicTimestamp=40;
  o.update(fix);
  assert(o.m_position.x==atStop+9 && !o.m_hasLastHeldDrivingPosition);
+ for(auto mode : {replay::location::FollowAndRotate,replay::location::NotFollow}) {
+   Owner lost;lost.m_mode=mode;lost.LoseLocation();
+   assert(!lost.IsModeHasPosition());
+   fix.m_latitude=42;fix.m_speed=0;fix.m_horizontalAccuracy=2;
+   lost.update(fix);
+   // The normal acceptance path must run so the mode and listener can recover.
+   assert(lost.m_position.x==42 && !lost.m_hasLastHeldDrivingPosition);
+ }
+ Owner obsolete;obsolete.m_positionIsObsolete=true;
+ obsolete.update(fix);
+ assert(obsolete.m_position.x==42 && !obsolete.m_hasLastHeldDrivingPosition);
+ Owner suspended;fix.m_monotonicTimestamp=55;suspended.update(fix);
+ assert(suspended.m_position.x==42 && !suspended.m_hasLastHeldDrivingPosition);
 }
 '''
         with tempfile.TemporaryDirectory() as tmp:
@@ -338,6 +365,88 @@ int main() {
                             "-I", str(ROOT / "libs"), str(src), "-o", str(binary)],
                            check=True, timeout=30)
             subprocess.run([str(binary)], check=True, timeout=10)
+
+    def test_one_outstanding_location_timeout_uses_the_latest_fix(self):
+        compiler = shutil.which("c++") or shutil.which("g++")
+        if not compiler:
+            self.skipTest("C++ compiler unavailable")
+        production = controls.read("libs/drape_frontend/my_position_controller.cpp")
+        refresh = controls.method_body(production, "void MyPositionController::RefreshLocationFreshness(")
+        check = controls.method_body(production, "void MyPositionController::CheckUpdateLocation(")
+        macro = production[production.index("#define CHECK_ON_TIMEOUT"):production.index(
+            "void MyPositionController::CheckNotFollowRouting(")]
+        source = r'''
+#include <chrono>
+#include <functional>
+#include <cmath>
+#include <cstdint>
+#include <cassert>
+double now = 1.0;
+struct Timer {
+ double last=0;
+ void Reset(){last=now;}
+ double ElapsedSeconds() const {return now-last;}
+};
+struct ThreadsCommutator {enum ThreadName {RenderThread};};
+struct DrapeNotifier {
+ static constexpr uint64_t kInvalidId=0;
+ uint64_t count=0;
+ double deadline=0;
+ std::function<void(uint64_t)> callback;
+ uint64_t Notify(ThreadsCommutator::ThreadName, std::chrono::steady_clock::duration d, bool repeating,
+                 std::function<void(uint64_t)> cb) {
+   assert(!repeating);callback=cb;deadline=now+std::chrono::duration<double>(d).count();return ++count;
+ }
+};
+constexpr double kMaxUpdateLocationInvervalSec=30.0,kUnknownAutoZoom=-1;
+void ResetNotification(uint64_t &n){n=0;}
+struct Info {double m_timestamp;};
+int64_t PositionClockNanos(){return 0;}
+''' + macro + r'''
+struct Owner {
+ DrapeNotifier notifier;
+ DrapeNotifier *m_notifier=&notifier;
+ uint64_t m_updateLocationNotifyId=0;
+ Timer m_updateLocationTimer;
+ bool m_positionIsObsolete=false;
+ double m_lastLocationTimestamp=0,m_autoScale2d=1,m_autoScale3d=1;
+ int64_t m_lastRecenterObservationNanos=0,m_recenterDeadlineNanos=0;
+ void TryRecenterPosition(int64_t){}
+ bool IsModeHasPosition() const {return true;}
+ void refresh(Info const &info){''' + refresh + r'''}
+ void CheckUpdateLocation(){''' + check + r'''}
+};
+int main(){
+ Owner o;
+ auto &n=o.notifier;
+ for(int i=0;i<290;++i){
+   now=1.0+i/10.0;
+   o.refresh({now});
+   o.CheckUpdateLocation();
+ }
+ assert(n.count==1 && n.deadline==31.0);
+ auto first=n.callback;
+ now=31;first(1);
+ assert(!o.m_positionIsObsolete && n.count==2 && std::abs(n.deadline-59.9)<0.002);
+ first(1);
+ assert(n.count==2 && o.m_updateLocationNotifyId==2);
+ now=n.deadline;auto second=n.callback;second(2);
+ assert(o.m_positionIsObsolete && o.m_autoScale2d==-1 && n.count==2);
+ now=80;o.refresh({now});o.CheckUpdateLocation();
+ assert(!o.m_positionIsObsolete && n.count==3);
+ // A render beats the callback to expiry. A new fix arrives before the old callback.
+ now=111;o.CheckUpdateLocation();assert(o.m_positionIsObsolete);
+ now=112;o.refresh({now});o.CheckUpdateLocation();
+ auto late=n.callback;late(3);
+ assert(!o.m_positionIsObsolete && n.count==4 && n.deadline==142);
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "timeout.cpp"
+            exe = src.with_suffix("")
+            src.write_text(source)
+            subprocess.run([compiler, "-std=c++20", str(src), "-o", str(exe)], check=True, timeout=30)
+            subprocess.run([str(exe)], check=True, timeout=10)
 
     def test_accessibility_interaction_cancels_without_swallowing_events(self):
         runtime = shutil.which("java")
