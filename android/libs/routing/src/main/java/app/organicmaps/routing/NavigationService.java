@@ -388,8 +388,12 @@ public class NavigationService extends Service implements LocationListener
         }
       }
 
-      if (!clips.isEmpty() && mPlayer.playback(clips))
-        return true;
+      if (!clips.isEmpty())
+      {
+        final long requestedMs = SystemClock.elapsedRealtime();
+        if (mPlayer.playback(clips, () -> onVoiceClipFailure(requestedMs)))
+          return true;
+      }
 
       // Voice mode deliberately falls back to the one-tone alert for an unmapped
       // event or a pack-integrity/extraction failure.
@@ -408,9 +412,28 @@ public class NavigationService extends Service implements LocationListener
     return mPlayer.playback(sTtsFallbackSoundResId);
   }
 
+  private void playDirection(@NonNull String[] texts, boolean backup)
+  {
+    // A previously queued offline cue may still be preparing when live speech becomes available.
+    if (TtsPlayer.INSTANCE.playTurnNotifications(texts, backup ? this::onSpeechFailure : null)
+        && Config.isInCar() && !mPlayer.hasActiveCue(R.raw.speed_cams_beep))
+      mPlayer.stop();
+  }
+
+  private void onVoiceClipFailure(long requestedMs)
+  {
+    if (SystemClock.elapsedRealtime() - requestedMs > 2000L || !mPreparedSpeech || sTtsFallbackSoundResId == 0
+        || !RoutingController.get().isNavigating()
+        || OfflineNavigationVoicePack.getMode(this) != OfflineNavigationVoicePack.Mode.VOICE)
+      return;
+    Logger.i(TAG, "Offline voice failed, requesting backup tone");
+    mPlayer.playback(sTtsFallbackSoundResId);
+  }
+
   private void onSpeechFailure()
   {
-    if (!mPreparedSpeech || !RoutingController.get().isNavigating() || sTtsFallbackSoundResId == 0)
+    if (!mPreparedSpeech || !RoutingController.get().isNavigating() || sTtsFallbackSoundResId == 0
+        || mPlayer.hasActiveCue(R.raw.speed_cams_beep))
       return;
     // The original manoeuvre may have changed. Never replay directions or override alerts-only mode.
     final OfflineNavigationVoicePack.Mode mode = OfflineNavigationVoicePack.getMode(this);
@@ -492,7 +515,7 @@ public class NavigationService extends Service implements LocationListener
         Logger.i(TAG, "Navigation speech requested");
       // Camera warnings already have their own cue below.
       final boolean backup = Config.isInCar() && !OfflineNavigationVoicePack.isCriticalEvent(routingInfo);
-      TtsPlayer.INSTANCE.playTurnNotifications(turnNotifications, backup ? this::onSpeechFailure : null);
+      playDirection(turnNotifications, backup);
     }
     else if (TtsFallbackPolicy.shouldPlayFallback(ttsState, Config.isInCar())
              && (notification != null || gpsSignalEvent != OfflineNavigationVoicePack.GpsSignalEvent.NONE

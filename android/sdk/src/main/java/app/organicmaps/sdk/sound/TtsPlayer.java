@@ -698,13 +698,17 @@ public enum TtsPlayer
     playTurnNotifications(turnNotifications, null);
   }
 
-  public void playTurnNotifications(@NonNull String[] turnNotifications, @Nullable Runnable onSpeechFailure)
+  /** Returns whether this direction took ownership of guidance, including its error handling. */
+  public boolean playTurnNotifications(@NonNull String[] turnNotifications, @Nullable Runnable onSpeechFailure)
   {
     if (!isReady() || turnNotifications.length == 0)
-      return;
+      return false;
 
-    if (!speakSequence(turnNotifications, onSpeechFailure))
-      stop();
+    if (speakSequence(turnNotifications, onSpeechFailure))
+      return true;
+
+    stop();
+    return false;
   }
 
   public enum TestResult

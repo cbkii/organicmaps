@@ -330,8 +330,35 @@ public class Speech {
                   p.fail=true;w.playback(2);p.ready.accept(p);check(releases==3,"start error leaked focus");
                   p.fail=false;w.playback(3);p.ready.accept(p);p.error.onError(p,1,1);
                   check(releases==4,"decoder error leaked focus");
-                  w.playback(4);p.ready.accept(p);w.stop();w.release();
-                  check(releases==5,"stop/release leaked or double-abandoned focus");
+                  w.playback(4);p.ready.accept(p);w.stop();
+                  w.playback(clips);
+                  var staleReady=p.ready;
+                  var staleDone=p.done;
+                  var staleError=p.error;
+                  w.stop();
+                  w.playback(42);
+                  int played=p.starts;
+                  staleReady.accept(p);staleDone.accept(p);staleError.onError(p,1,1);
+                  check(p.starts==played,"obsolete clip started a replacement before it was ready");
+                  p.ready.accept(p);
+                  check(p.starts==played+1,"obsolete completion retired the new warning");
+                  check(w.hasActiveCue(42)&&!w.hasActiveCue(1),"camera identity lost");
+                  w.stop();
+                  int[] backups={0};
+                  Runnable fallback=()->{backups[0]++;w.playback(99);};
+                  w.playback(clips,fallback);
+                  var broken=p.error;
+                  broken.onError(p,1,1);broken.onError(p,1,1);
+                  check(backups[0]==1&&w.hasActiveCue(99),"first decoder failure did not queue exactly one backup");
+                  w.playback(clips,fallback);p.ready.accept(p);p.done.accept(p);p.error.onError(p,1,1);
+                  check(backups[0]==1&&releases==7,"second clip failed after the direction began");
+                  grant=false;w.playback(clips,fallback);p.ready.accept(p);p.error.onError(p,1,1);
+                  grant=true;w.playback(clips,fallback);loss.run();p.error.onError(p,1,1);
+                  check(backups[0]==1&&!w.hasActiveCue(99),"loss or denial triggered fallback");
+                  w.playback(clips,fallback);p.fail=true;p.ready.accept(p);p.fail=false;
+                  check(backups[0]==2&&w.hasActiveCue(99)&&releases==8,"failed first start without backup");
+                  w.playback(clips,fallback);w.release();p.error.onError(p,1,1);
+                  check(backups[0]==2&&releases==8,"stop/release leaked or double-abandoned focus");
                 }
               }'''
         }, 'app.organicmaps.sdk.sound.Probe')
@@ -687,7 +714,7 @@ public class Settings extends Fragment {
         close = src[src.index('  private void failClosedForEngine('):src.index('  private void releaseAudioFocusSafely()')]
         post = src[src.index('  private void postSpeechFailure('):src.index('  private boolean speakSequence(')]
         route = (ROOT / 'libs/routing/src/main/java/app/organicmaps/routing/NavigationService.java').read_text()
-        failure = route[route.index('  private void onSpeechFailure()'):route.index('  private void onLocationUnavailable()')]
+        failure = route[route.index('  private void playDirection('):route.index('  private void onLocationUnavailable()')]
         run_probe({'Cue.java': '''
 import java.util.concurrent.atomic.AtomicInteger;
 public class Cue {
@@ -723,6 +750,16 @@ public class Cue {
   String TAG="";
   void finishVoiceTestLocked(Completion completion){}
   Cue mPlayer=this;
+  static class R {static class raw {static int speed_cams_beep=42;}}
+  boolean camera;
+  int stopped;
+  void stop(){stopped++;}
+  static class TtsPlayer {
+    static final TtsPlayer INSTANCE=new TtsPlayer();
+    static boolean admitted;
+    boolean playTurnNotifications(String[] texts, Runnable backup){return admitted;}
+  }
+  boolean hasActiveCue(int id){return camera&&id==42;}
   static boolean enabled=true;
   boolean mPreparedSpeech=true, held;
   void playback(int id){if(held||id!=99)throw new AssertionError("wrong cue");tones++;}
@@ -732,7 +769,10 @@ public class Cue {
   Runnable mSpeechFailure;
   long mSpeechStartMs;
   boolean isUtteranceForGeneration(String id,int g){return id.startsWith(g+":");}
-  static class Config {static class TTS {static boolean isEnabled(){return enabled;}}}
+  static class Config {
+    static boolean isInCar(){return true;}
+    static class TTS {static boolean isEnabled(){return enabled;}}
+  }
   void releaseAudioFocusSafely(){held=false;}
   void arm(int size){
     held=true;mSpeechStartMs=SystemClock.now;mSpeechFailure=this::onSpeechFailure;mPendingUtterances.clear();
@@ -741,6 +781,19 @@ public class Cue {
 ''' + completion + stop + post + close + failure + '''
   public static void main(String[] args){
     Cue c=new Cue();
+    String[] turn={"left"};
+    c.playDirection(turn,true);
+    if(c.stopped!=0)throw new AssertionError("denied speech displaced existing cue");
+    TtsPlayer.admitted=true;c.camera=true;c.playDirection(turn,false);c.onSpeechFailure();c.camera=false;
+    if(c.stopped!=0)throw new AssertionError("camera alert displaced");
+    c.playDirection(turn,true);
+    if(c.stopped!=1)throw new AssertionError("stale ordinary cue not retired");
+    c.onVoiceClipFailure(SystemClock.now);
+    OfflineNavigationVoicePack.mode=OfflineNavigationVoicePack.Mode.VOICE;
+    c.onVoiceClipFailure(SystemClock.now-2001);
+    c.onVoiceClipFailure(SystemClock.now);
+    if(c.tones!=1)throw new AssertionError("stale, duplicate or missing clip error tone");
+    c.tones=0;
     c.arm(1);c.handleStop("1:0",Completion.ERROR);c.handleStop("1:0",Completion.ERROR);
     UiThread.flush();if(c.tones!=1)throw new AssertionError("missing cue");
     c.arm(2);c.handleStop("1:0",Completion.DONE);c.handleStop("1:1",Completion.ERROR);

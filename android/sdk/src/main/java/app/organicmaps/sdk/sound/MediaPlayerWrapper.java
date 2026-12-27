@@ -31,6 +31,9 @@ public class MediaPlayerWrapper
   private boolean mIsPreparing;
   private String mStreamKey;
   private String mSequenceKey;
+  private int mGeneration;
+  @Nullable
+  private Runnable mFirstClipFailure;
 
   public MediaPlayerWrapper(@NonNull Context context)
   {
@@ -40,7 +43,6 @@ public class MediaPlayerWrapper
       mContext = context;
     mPlayer = new MediaPlayer();
     mCueFocus = Config.isInCar() ? new AudioFocusManager(mContext, this::stop) : null;
-    configurePlayer();
   }
 
   public void release()
@@ -75,6 +77,12 @@ public class MediaPlayerWrapper
 
   public boolean playback(@NonNull List<File> files)
   {
+    return playback(files, null);
+  }
+
+  /** Only an asynchronous decoder failure before the first start is eligible for a backup cue. */
+  public boolean playback(@NonNull List<File> files, @Nullable Runnable onFirstClipFailure)
+  {
     if (files.isEmpty())
       return false;
 
@@ -85,20 +93,33 @@ public class MediaPlayerWrapper
     mQueuedFiles.clear();
     mQueuedFiles.addAll(files);
     mSequenceKey = sequenceKey;
+    mFirstClipFailure = onFirstClipFailure;
     return playNextQueuedFile();
+  }
+
+  public boolean hasActiveCue(@RawRes int streamResId)
+  {
+    return mStreamKey != null && isActive("res:" + streamResId);
   }
 
   public void stop()
   {
+    if (!mIsPreparing && !mIsInitialized)
+      return;
+    // Retire the listeners before reset. MediaPlayer.stop() is invalid during prepareAsync().
+    ++mGeneration;
     try
     {
-      mPlayer.stop();
+      mPlayer.reset();
     }
-    catch (IllegalStateException ignored)
+    catch (IllegalStateException e)
     {
-      // The player may still be idle or preparing when the owning service stops.
+      Logger.w(TAG, "Cannot reset navigation cue", e);
     }
-    finishPlayback();
+    finally
+    {
+      finishPlayback();
+    }
   }
 
   private boolean initialize(@RawRes int streamResId, @NonNull String key)
@@ -174,15 +195,18 @@ public class MediaPlayerWrapper
   {
     clearPlaybackState();
     mPlayer.reset();
-    configurePlayer();
-  }
-
-  private void configurePlayer()
-  {
+    final int generation = mGeneration;
     mPlayer.setAudioAttributes(AudioFocusManager.AUDIO_ATTRIBUTES);
-    mPlayer.setOnPreparedListener(this::onPrepared);
-    mPlayer.setOnCompletionListener(this::onCompletion);
-    mPlayer.setOnErrorListener(this::onError);
+    mPlayer.setOnPreparedListener(player -> {
+      if (generation == mGeneration)
+        onPrepared(player);
+    });
+    mPlayer.setOnCompletionListener(player -> {
+      if (generation == mGeneration)
+        onCompletion(player);
+    });
+    mPlayer.setOnErrorListener(
+        (player, what, extra) -> generation != mGeneration || onError(player, what, extra));
   }
 
   private boolean prepareAsync(@NonNull String key)
@@ -218,13 +242,17 @@ public class MediaPlayerWrapper
         }
       }
       mPlayer.start();
+      mFirstClipFailure = null;
       if (mCueFocus != null)
         Logger.i(TAG, "Navigation cue started");
     }
     catch (RuntimeException e)
     {
       Logger.w(TAG, "Cannot start navigation cue", e);
-      finishPlayback();
+      if (mHasFocus)
+        onDecodeFailure();
+      else
+        finishPlayback();
     }
   }
 
@@ -250,8 +278,16 @@ public class MediaPlayerWrapper
   private boolean onError(@NonNull MediaPlayer unused, int what, int extra)
   {
     Logger.w(TAG, "MediaPlayer playback error: what=" + what + ", extra=" + extra);
-    finishPlayback();
+    onDecodeFailure();
     return true;
+  }
+
+  private void onDecodeFailure()
+  {
+    final Runnable failure = mFirstClipFailure;
+    finishPlayback();
+    if (failure != null)
+      failure.run();
   }
 
   private void finishPlayback()
@@ -273,6 +309,7 @@ public class MediaPlayerWrapper
 
   private void clearPlaybackState()
   {
+    ++mGeneration;
     mIsInitialized = false;
     mIsPreparing = false;
     mStreamKey = null;
@@ -282,6 +319,7 @@ public class MediaPlayerWrapper
   {
     mQueuedFiles.clear();
     mSequenceKey = null;
+    mFirstClipFailure = null;
   }
 
   @NonNull
