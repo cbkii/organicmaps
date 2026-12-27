@@ -944,6 +944,10 @@ public enum TtsPlayer
         Logger.i(TAG, "Voice submitting " + utteranceGeneration);
       for (int i = 0; i < texts.length; ++i)
       {
+        // A callback into the app during speak() can stop or replace this queue.
+        // Never append the old "then" to a new turn, or stop its new owner.
+        if (utteranceGeneration != mUtteranceGeneration.get())
+          return true;
         final int queueMode = i == 0 && !addMusicDelay ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD;
         int result;
         try
@@ -960,6 +964,8 @@ public enum TtsPlayer
         }
         if (result != TextToSpeech.SUCCESS)
         {
+          if (utteranceGeneration != mUtteranceGeneration.get())
+            return true;
           Logger.w(TAG, "Voice submission rejected " + ids[i]);
           if (test != null)
           {
@@ -980,12 +986,15 @@ public enum TtsPlayer
           {
             synchronized (mPlaybackLock)
             {
-              if (utteranceGeneration != mUtteranceGeneration.get())
+              // A synchronous callback may have settled this queue already.
+              // Completion or interruption of even one part disarms the cue.
+              if (utteranceGeneration != mUtteranceGeneration.get() || mPendingUtterances.isEmpty())
                 return true;
-              // Some engines also call onError synchronously. Invalidate that queued callback before posting one.
+              final Runnable failure = mSpeechFailure;
               final long startMs = mSpeechStartMs;
               stop();
-              postSpeechFailure(onSpeechFailure, mUtteranceGeneration.get(), startMs);
+              if (failure != null)
+                postSpeechFailure(failure, mUtteranceGeneration.get(), startMs);
             }
             return true;
           }

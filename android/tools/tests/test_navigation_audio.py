@@ -137,12 +137,15 @@ public class Speech {
     static final int QUEUE_FLUSH=0, QUEUE_ADD=1, SUCCESS=0, ERROR=-1;
     List<String> calls=new ArrayList<>();
     boolean refuseNext, reject, busy, throwNext;
+    Completion terminal;
+    Runnable during;
     int probes;
     boolean isSpeaking(){probes++;return busy;}
     int speak(String text,int mode,Object params,String id){
       if(!id.matches("[0-9]+:[0-9]+"))throw new AssertionError("prompt leaked in id");
-      if(reject){handleStop(id,Completion.ERROR);return -1;}
+      if(reject){handleStop(id,terminal==null?Completion.ERROR:terminal);return -1;}
       calls.add(text+mode);
+      if(during!=null){var r=during;during=null;r.run();}
       if(throwNext&&mode==QUEUE_ADD)throw new IllegalStateException();
       return refuseNext&&mode==QUEUE_ADD?-1:SUCCESS;
     }
@@ -185,7 +188,27 @@ public class Speech {
       if(p.focus||tones[0]!=before+(terminal==Completion.ERROR?1:0))
         throw new AssertionError("completion after partial rejection "+terminal);
     }
-    p.mTts.throwNext=false;
+    p.mTts.throwNext=false;p.mTts.refuseNext=false;
+    for(boolean replace:new boolean[]{true,false}){
+      p.mTts.calls.clear();
+      p.mTts.during=()->{
+        if(replace)p.speakSequence(new String[]{"replacement"},null);
+        else p.stop();
+      };
+      p.speakSequence(words,null);
+      if(!p.mTts.calls.equals(replace?List.of("first0","replacement0"):List.of("first0"))||p.focus!=replace)
+        throw new AssertionError("queued a stale follow-up after interruption: "+p.mTts.calls);
+      p.stop();
+    }
+    p.mTts.reject=true;
+    for(String[] prompt:List.of(new String[]{"turn"},words))for(Completion end:Completion.values()){
+      int before=tones[0];
+      p.mTts.terminal=end;
+      p.speakSequence(prompt,()->tones[0]++);
+      if(tones[0]!=before+(end==Completion.ERROR?1:0)||p.focus||UiThread.timer!=null
+          ||!p.mPendingUtterances.isEmpty())throw new AssertionError("reply overrode "+end);
+    }
+    p.mTts.reject=false;p.mTts.terminal=null;
     List<TestResult> results=new ArrayList<>();
     Consumer<TestResult> report=results::add;
     p.testVoice("sample",report);
