@@ -57,6 +57,8 @@ public class SplashActivity extends AppCompatActivity
 
   @NonNull
   private final Runnable mInitCoreDelayedTask = this::init;
+  @NonNull
+  private final Runnable mMapsReadyTask = this::processNavigation;
 
   @Override
   protected void onCreate(@Nullable Bundle savedInstanceState)
@@ -106,6 +108,8 @@ public class SplashActivity extends AppCompatActivity
 
     if (BuildConfig.IS_IN_CAR && mInCarStartupHandoff.isCoreReady())
       processNavigation();
+    else if (BuildConfig.IS_IN_CAR && MwmApplication.from(this).areMapsReady())
+      init();
     else
       UiThread.runLater(mInitCoreDelayedTask, DELAY);
   }
@@ -123,6 +127,7 @@ public class SplashActivity extends AppCompatActivity
   protected void onDestroy()
   {
     mInCarStartupHandoff.close();
+    MwmApplication.from(this).cancelMapHandoff(mMapsReadyTask);
     UiThread.cancelDelayedTasks(mInitCoreDelayedTask);
     super.onDestroy();
     mPermissionRequest.unregister();
@@ -153,7 +158,7 @@ public class SplashActivity extends AppCompatActivity
     boolean asyncContinue = false;
     try
     {
-      asyncContinue = app.initOrganicMaps(this::processNavigation);
+      asyncContinue = app.initOrganicMaps(mMapsReadyTask);
     }
     catch (IOException error)
     {
@@ -173,7 +178,7 @@ public class SplashActivity extends AppCompatActivity
       processNavigation();
   }
 
-  // Called from MwmApplication::nativeInitFramework like callback.
+  // Only map registration completion or a warm ready process may release this Activity.
   @Keep
   @SuppressWarnings({"unused", "unchecked"})
   public void processNavigation()

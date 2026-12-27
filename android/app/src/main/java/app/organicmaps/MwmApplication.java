@@ -58,6 +58,9 @@ public class MwmApplication extends Application implements Application.ActivityL
   @NonNull
   private OrganicMaps mOrganicMaps;
 
+  @NonNull
+  private final MapRegistration mMapRegistration = new MapRegistration();
+
   @SuppressWarnings("NotNullFieldNotInitialized")
   @NonNull
   private DisplayManager mDisplayManager;
@@ -198,8 +201,12 @@ public class MwmApplication extends Application implements Application.ActivityL
 
   public boolean initOrganicMaps(@Nullable Runnable onComplete) throws IOException
   {
+    if (mMapRegistration.isReady())
+      return false;
     ThemeSwitcher.INSTANCE.initialize(this);
-    return mOrganicMaps.init(() -> {
+    // Native initialization starts detached map registration. Framework allocation
+    // alone cannot release a recreated Splash or a caller following Android Auto.
+    mOrganicMaps.init(() -> {
       if (BuildConfig.IS_IN_CAR)
       {
         app.organicmaps.incar.InCarCompactStartupState.INSTANCE.coreReady();
@@ -212,9 +219,19 @@ public class MwmApplication extends Application implements Application.ActivityL
         runInCarDrivingViewController("framework attachment", InCarDrivingViewController::onFrameworkReady);
         InCarBudgetRendering.applyCurrent(this);
       }
-      if (onComplete != null)
-        onComplete.run();
+      mMapRegistration.complete();
     });
+    return mMapRegistration.await(onComplete);
+  }
+
+  boolean areMapsReady()
+  {
+    return mMapRegistration.isReady();
+  }
+
+  void cancelMapHandoff(@NonNull Runnable onComplete)
+  {
+    mMapRegistration.remove(onComplete);
   }
 
   private final LifecycleObserver mProcessLifecycleObserver = new DefaultLifecycleObserver() {
