@@ -24,7 +24,10 @@ public:
   void SetFramebuffer(ref_ptr<dp::BaseFramebuffer> framebuffer) override;
   void SetRenderingEnabled(bool enabled) override;
   void SetPresentAvailable(bool available) override;
-  bool IsPresentationSuspended() const override { return !m_presentAvailable || !m_surfaceValid; }
+  bool IsPresentationSuspended() const override
+  {
+    return !m_surfaceValid || (m_presentation && !m_presentation->IsAvailable());
+  }
   bool Validate() override;
 
   void SetSurface(EGLSurface surface);
@@ -48,7 +51,6 @@ private:
   // @}
 
   std::shared_ptr<PresentationState> m_presentation;
-  std::atomic<bool> m_presentAvailable;
   // A lost native surface is not made usable by an Activity resume. Only a
   // successful surface attachment can admit it again.
   std::atomic<bool> m_surfaceValid{true};

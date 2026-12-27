@@ -21,7 +21,6 @@ AndroidOGLContext::AndroidOGLContext(EGLDisplay display, EGLSurface surface, EGL
   , m_surface(surface)
   , m_display(display)
   , m_presentation(std::move(presentation))
-  , m_presentAvailable(true)
 {
   ASSERT(m_surface != EGL_NO_SURFACE, ());
   ASSERT(m_display != EGL_NO_DISPLAY, ());
@@ -74,7 +73,8 @@ void AndroidOGLContext::SetRenderingEnabled(bool enabled)
 
 void AndroidOGLContext::SetPresentAvailable(bool available)
 {
-  m_presentAvailable = available;
+  if (m_presentation)
+    m_presentation->SetAvailable(available);
 }
 
 bool AndroidOGLContext::Validate()

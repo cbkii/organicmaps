@@ -109,7 +109,11 @@ int main(){
     epoch=generation;if(ready)++presented;else ++invalid;
   });
   assert(invalid==1 && presented==0);
+  // Pause can precede creation of the draw context on the renderer thread.
+  f.SetPresentAvailable(false);
   auto* draw=f.GetDrawContext();
+  assert(draw->IsPresentationSuspended());
+  assert(f.ResumePresentation());assert(!f.ResumePresentation()); // Wake once per actual pause.
   assert(!draw->IsPresentationSuspended());
   draw->SetPresentAvailable(false);assert(!draw->BeginRendering());draw->Present();
   assert(draw->IsPresentationSuspended() && !draw->Validate() && swaps==0);

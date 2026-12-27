@@ -407,9 +407,8 @@ void Framework::ResumeSurfaceRendering()
   if (m_oglContextFactory)
   {
     AndroidOGLContextFactory * factory = m_oglContextFactory->CastFactory<AndroidOGLContextFactory>();
-    if (factory->IsValid())
+    if (factory->IsValid() && factory->ResumePresentation())
     {
-      factory->SetPresentAvailable(true);
       if (auto engine = m_work.GetDrapeEngine(); engine != nullptr)
         engine->WakeForPresentation();
     }

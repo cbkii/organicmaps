@@ -292,8 +292,7 @@ void AndroidOGLContextFactory::WaitForInitialization(dp::GraphicsContext *)
 
 void AndroidOGLContextFactory::SetPresentAvailable(bool available)
 {
-  if (m_drawContext != nullptr)
-    m_drawContext->SetPresentAvailable(available);
+  m_presentation->SetAvailable(available);
 }
 
 bool AndroidOGLContextFactory::CreateWindowSurface()

@@ -26,6 +26,7 @@ public:
   bool IsUploadContextCreated() const override;
   void WaitForInitialization(dp::GraphicsContext * context) override;
   void SetPresentAvailable(bool available) override;
+  bool ResumePresentation() { return m_presentation->SetAvailable(true); }
 
   void SetSurface(JNIEnv * env, jobject jsurface);
   void ResetSurface();

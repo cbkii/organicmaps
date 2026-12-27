@@ -12,6 +12,11 @@ class PresentationState
 {
 public:
   using Handler = std::function<void(bool, uint64_t)>;
+
+  // The UI can pause the factory before its render thread creates a context.
+  bool SetAvailable(bool available) { return m_available.exchange(available) != available; }
+  bool IsAvailable() const { return m_available.load(); }
+
   void SetHandler(Handler handler)
   {
     Handler notify;
@@ -65,5 +70,6 @@ private:
   bool m_ready = false;
   uint64_t m_generation = 1;
   std::atomic<uint64_t> m_surfaceGeneration{1};
+  std::atomic<bool> m_available{true};
 };
 }  // namespace android
