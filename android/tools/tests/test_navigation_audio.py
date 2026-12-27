@@ -443,6 +443,82 @@ public class Recovery {
 '''
         }, 'app.organicmaps.sdk.sound.Recovery')
 
+    def test_failed_language_selection_cannot_settle_a_replacement_bind(self):
+        src = (SOUND / 'TtsPlayer.java').read_text()
+        callback = src[src.index('  private void handleInitializationResult('):
+                       src.index('  private boolean useSavedVoice(')]
+        refresh = src[src.index('  public @NonNull List<LanguageData> refreshLanguages('):
+                      src.index('  @NonNull\n  private List<Pair<String, String>> getSupportedLanguages(')]
+        run_probe({'Init.java': '''
+import java.util.ArrayList;
+import java.util.List;
+public class Init {
+  @interface NonNull {}
+  static class Context {}
+  static class TextToSpeech {
+    static final int SUCCESS=0;
+    static class Engine {static final String KEY_PARAM_VOLUME="volume";}
+    int setSpeechRate(float rate){return SUCCESS;}
+    int setAudioAttributes(Object attr){return SUCCESS;}
+    int setOnUtteranceProgressListener(Object listener){return SUCCESS;}
+  }
+  static class Config {
+    static boolean isInCar(){return true;}
+    static class TTS {static boolean isEnabled(){return true;} static float getVolume(){return 1;}}
+  }
+  static class AudioFocusManager {
+    static Object AUDIO_ATTRIBUTES;
+    AudioFocusManager(Context c,Runnable stop){}
+  }
+  static class Logger {static void i(Object... args){} static void e(Object... args){}}
+  static class Bundle {void putFloat(String key,float value){}}
+  static class LanguageData {}
+  final String TAG="init"; final float SPEECH_RATE=1;
+  final Bundle mParams=new Bundle();
+  Runnable sOnReloadCallback; Object mUtteranceProgressListener;
+  AudioFocusManager mAudioFocusManager;
+  TextToSpeech mTts=new TextToSpeech();
+  int mInitGeneration,notices,updates,scenario;
+  boolean mInitializing=true,mHasUsableLanguage,mUnavailable,mReloadTriggered;
+  void stop(){}
+  void shutdownTts(){throw new AssertionError("shut down replacement");}
+  void lockDown(){throw new AssertionError("locked down replacement");}
+  void notifyStateChanged(){notices++;}
+  void updateTurnNotifications(boolean enabled){updates++;}
+  void requireTtsSuccess(String operation,int result){if(result!=0)throw new AssertionError(operation);}
+  String getState(){return "state";}
+  // A synchronous failure listener starts another engine before the old language call returns.
+  void replace(){mTts=new TextToSpeech();mInitGeneration++;mInitializing=true;}
+  boolean useSavedVoice(TextToSpeech tts){
+    if(scenario==1)replace();
+    if(scenario==3){replace();throw new IllegalStateException("old engine");}
+    return scenario==0;
+  }
+  LanguageData refreshLanguagesInternal(List<LanguageData> list){return new LanguageData();}
+  boolean setLanguage(LanguageData lang){if(scenario==2)replace();return scenario!=2;}
+''' + callback + refresh + '''
+  public static void main(String[] args){
+    for(int scenario=1;scenario<=3;scenario++){
+      Init p=new Init();p.scenario=scenario;
+      Context c=new Context();
+      p.handleInitializationResult(c,0,0);
+      if(!p.mInitializing||p.mInitGeneration!=1||p.notices!=0||p.updates!=0||p.mAudioFocusManager!=null)
+        throw new AssertionError("replacement changed by old language selection "+scenario);
+      p.handleInitializationResult(c,0,-1);
+      p.scenario=0;p.handleInitializationResult(c,1,0);
+      if(p.mInitializing||!p.mHasUsableLanguage||p.notices!=1||p.updates!=1||p.mAudioFocusManager==null)
+        throw new AssertionError("current engine did not finish normally");
+    }
+    Init ordinary=new Init();ordinary.scenario=4;
+    ordinary.handleInitializationResult(new Context(),0,0);
+    if(!ordinary.mHasUsableLanguage||ordinary.notices!=1||ordinary.updates!=1)
+      throw new AssertionError("initial scan should publish only the configured voice");
+    ordinary.refreshLanguages();
+    if(ordinary.notices!=2||ordinary.updates!=2)throw new AssertionError("lost settings refresh");
+  }
+}
+'''}, 'Init')
+
     def test_voice_action_is_explicit_even_if_engine_changes(self):
         src = (ROOT / 'app/src/main/java/app/organicmaps/widget/menu/NavMenu.java').read_text()
         action = src[src.index('  private void applyVoiceAction('):src.index('  private void onStopClicked()')]

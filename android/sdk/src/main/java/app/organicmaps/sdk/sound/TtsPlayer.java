@@ -440,17 +440,26 @@ public enum TtsPlayer
     {
       // A working saved voice needs one availability check, not a Binder
       // round trip per supported language. Settings still lists every voice.
-      if (Config.isInCar() && useSavedVoice(tts))
+      final boolean savedVoice = Config.isInCar() && useSavedVoice(tts);
+      // A failed language call can synchronously notify the active route and start a new bind.
+      // Only the callback for that bind may clear its initializing flag or publish readiness.
+      if (generation != mInitGeneration || tts != mTts)
+        return;
+      if (savedVoice)
       {
         mHasUsableLanguage = true;
         updateTurnNotifications(Config.TTS.isEnabled());
       }
-      else if (generation == mInitGeneration && tts == mTts)
+      else
+      {
         refreshLanguages();
+        if (generation != mInitGeneration || tts != mTts)
+          return;
+      }
 
       // refreshLanguages() can lock TTS down when the engine is unusable. A missing selected/downloaded language is
       // not itself an engine failure; keep the configured engine available so settings can recover it later.
-      if (generation != mInitGeneration || tts != mTts || mUnavailable)
+      if (mUnavailable)
       {
         mInitializing = false;
         notifyStateChanged();
@@ -466,6 +475,8 @@ public enum TtsPlayer
     }
     catch (RuntimeException e)
     {
+      if (generation != mInitGeneration || tts != mTts)
+        return;
       // TTS is an external system/vendor service. A malformed or incompatible engine must fail closed for
       // navigation speech rather than crash Organic Maps during startup.
       Logger.e(TAG, "Failed to configure TextToSpeech", e);
@@ -1145,11 +1156,20 @@ public enum TtsPlayer
     if (mUnavailable || mTts == null)
       return res;
 
+    final int generation = mInitGeneration;
     final LanguageData lang = refreshLanguagesInternal(res);
-    mHasUsableLanguage = lang != null && setLanguage(lang);
+    final boolean usable = lang != null && setLanguage(lang);
+    if (generation != mInitGeneration)
+    {
+      res.clear();
+      return res;
+    }
+    mHasUsableLanguage = usable;
 
     updateTurnNotifications(Config.TTS.isEnabled() && (!Config.isInCar() || mHasUsableLanguage));
-    notifyStateChanged();
+    // During initialization the callback publishes the final state after configuring audio.
+    if (!mInitializing)
+      notifyStateChanged();
     return res;
   }
 
