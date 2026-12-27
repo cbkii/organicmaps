@@ -192,6 +192,72 @@ inline Platform & GetPlatform() { static Platform platform; return platform; }
                 path.write_text(text)
             self.build(root, [SUPPORT / 'async_router_owner.cpp', ROOT / 'libs/routing/async_router.cpp'])
 
+    def test_overlay_stats_do_not_wake_an_unused_renderer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.boundaries(root)
+            (root / 'indexer').mkdir()
+            (root / 'indexer/feature_decl.hpp').write_text('''#pragma once
+#include <cassert>
+#include <cstdint>
+#define ASSERT_GREATER_OR_EQUAL(x,y,...) assert((x)>=(y))
+namespace m2 { struct PointD { static PointD Zero(){return {};} }; }
+using FeatureID = int;
+''')
+            frontend = (ROOT / 'libs/drape_frontend/frontend_renderer.cpp').read_text()
+
+            def method(name):
+                first = frontend.index('void FrontendRenderer::' + name + '()')
+                return frontend[first:frontend.index('\n}', first) + 2]
+
+            owner = root / 'overlay_stats.cpp'
+            owner.write_text('''
+#include "drape_frontend/overlays_tracker.hpp"
+namespace df {
+struct ThreadsCommutator { enum Thread { RenderThread }; };
+struct Notifier {
+  int scheduled = 0;
+  std::function<void(uint64_t)> tick;
+  void Notify(ThreadsCommutator::Thread, std::chrono::seconds, bool, std::function<void(uint64_t)> cb)
+  { ++scheduled; tick = std::move(cb); }
+};
+struct FrontendRenderer {
+  OverlaysTracker * m_overlaysTracker = nullptr;
+  OverlaysShowStatsCallback m_overlaysShowStatsCallback;
+  Notifier * m_notifier;
+  void CollectShowOverlaysEvents();
+  void ScheduleOverlayCollecting();
+};
+#define ASSERT(x,...) assert(x)
+''' + method('CollectShowOverlaysEvents') + '\n' + method('ScheduleOverlayCollecting') + '''
+}
+int main() {
+  df::Notifier timer;
+  df::FrontendRenderer engine{nullptr, {}, &timer};
+  engine.ScheduleOverlayCollecting();
+  assert(timer.scheduled == 0);
+  engine.CollectShowOverlaysEvents();
+
+  df::OverlaysTracker tracker;
+  int events = 0;
+  engine.m_overlaysTracker = &tracker;
+  engine.m_overlaysShowStatsCallback = [&](auto && items) { events += items.size(); };
+  engine.ScheduleOverlayCollecting();
+  assert(timer.scheduled == 1);
+  assert(!tracker.StartTracking(16, false, {}, 0));
+  tracker.SetTrackedOverlaysFeatures({42});
+  assert(!tracker.StartTracking(4, false, {}, 0));
+  assert(tracker.StartTracking(16, false, {}, 0));
+  tracker.Track(42);
+  tracker.FinishTracking();
+  timer.tick(1);
+  assert(events == 1);
+  tracker.SetTrackedOverlaysFeatures({});
+  assert(!tracker.StartTracking(16, false, {}, 0));
+}
+''')
+            self.build(root, [owner, ROOT / 'libs/drape_frontend/overlays_tracker.cpp'])
+
     def test_complete_render_read_and_queue_owners(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

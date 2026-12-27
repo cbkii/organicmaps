@@ -172,7 +172,7 @@ FrontendRenderer::FrontendRenderer(Params && params)
   , m_maxUserMarksGeneration(0)
   , m_needRestoreSize(false)
   , m_trafficEnabled(params.m_trafficEnabled)
-  , m_overlaysTracker(new OverlaysTracker())
+  , m_overlaysTracker(params.m_overlaysShowStatsCallback ? new OverlaysTracker() : nullptr)
   , m_overlaysShowStatsCallback(std::move(params.m_overlaysShowStatsCallback))
   , m_forceUpdateScene(false)
   , m_forceUpdateUserMarks(false)
@@ -953,7 +953,8 @@ void FrontendRenderer::AcceptMessage(ref_ptr<Message> message)
   case Message::Type::SetTrackedFeatures:
   {
     ref_ptr<SetTrackedFeaturesMessage> msg = message;
-    m_overlaysTracker->SetTrackedOverlaysFeatures(msg->AcceptFeatures());
+    if (m_overlaysTracker)
+      m_overlaysTracker->SetTrackedOverlaysFeatures(msg->AcceptFeatures());
     m_forceUpdateScene = true;
     break;
   }
@@ -1484,7 +1485,8 @@ void FrontendRenderer::EndUpdateOverlayTree()
     m_overlayTree->EndOverlayPlacing();
 
     // Track overlays.
-    if (m_overlaysTracker->StartTracking(GetCurrentZoom(), m_myPositionController->IsModeHasPosition(),
+    if (m_overlaysTracker &&
+        m_overlaysTracker->StartTracking(GetCurrentZoom(), m_myPositionController->IsModeHasPosition(),
                                          m_myPositionController->GetDrawablePosition(),
                                          m_myPositionController->GetHorizontalAccuracy()))
     {
@@ -2828,8 +2830,8 @@ void FrontendRenderer::OnCacheRouteArrows(dp::DrapeID subrouteIndex, std::vector
 
 void FrontendRenderer::CollectShowOverlaysEvents()
 {
-  ASSERT(m_overlaysShowStatsCallback != nullptr, ());
-  m_overlaysShowStatsCallback(m_overlaysTracker->Collect());
+  if (m_overlaysTracker)
+    m_overlaysShowStatsCallback(m_overlaysTracker->Collect());
 }
 
 void FrontendRenderer::CheckAndRunFirstLaunchAnimation()
@@ -2845,6 +2847,9 @@ void FrontendRenderer::CheckAndRunFirstLaunchAnimation()
 
 void FrontendRenderer::ScheduleOverlayCollecting()
 {
+  // Without a statistics consumer this repeating message would wake a parked renderer.
+  if (!m_overlaysTracker)
+    return;
   auto const kCollectingEventsPeriod = std::chrono::seconds(10);
   m_notifier->Notify(ThreadsCommutator::RenderThread, kCollectingEventsPeriod, true /* repeating */, [this](uint64_t)
   {

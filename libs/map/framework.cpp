@@ -1709,8 +1709,6 @@ void Framework::CreateDrapeEngine(ref_ptr<dp::GraphicsContextFactory> contextFac
     });
   };
 
-  auto overlaysShowStatsFn = [](std::list<df::OverlayShowEvent> &&) {};
-
   auto onGraphicsContextInitialized = [this]()
   {
     GetPlatform().RunTask(Platform::Thread::Gui, [this]()
@@ -1749,7 +1747,7 @@ void Framework::CreateDrapeEngine(ref_ptr<dp::GraphicsContextFactory> contextFac
       params.m_isChoosePositionMode, params.m_isChoosePositionMode, GetSelectedFeatureTriangles(),
       m_routingManager.IsRoutingActive() && m_routingManager.IsRoutingFollowing(), isAutozoomEnabled,
       simplifiedTrafficColors, tileBackgroundMode, satelliteAreaOpacity, std::nullopt /* arrow3dCustomDecl */,
-      std::move(overlaysShowStatsFn), std::move(onGraphicsContextInitialized),
+      df::OverlaysShowStatsCallback{}, std::move(onGraphicsContextInitialized),
       std::move(params.m_renderInjectionHandler));
 
   m_drapeEngine = make_unique_dp<df::DrapeEngine>(std::move(p));

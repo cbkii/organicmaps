@@ -12,6 +12,8 @@ void OverlaysTracker::SetTrackedOverlaysFeatures(std::vector<FeatureID> && ids)
 bool OverlaysTracker::StartTracking(int zoomLevel, bool hasMyPosition, m2::PointD const & myPosition,
                                     double gpsAccuracy)
 {
+  if (!IsValid())
+    return false;
   if (zoomLevel < kMinZoomLevel)
   {
     for (auto & p : m_data)
