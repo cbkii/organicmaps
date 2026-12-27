@@ -18,6 +18,7 @@ import app.organicmaps.BuildConfig;
 import app.organicmaps.R;
 import app.organicmaps.sdk.MapView;
 import app.organicmaps.sdk.util.log.Logger;
+import java.io.PrintWriter;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -102,6 +103,37 @@ public final class InCarWindowGeometryCoordinator
 
   private InCarWindowGeometryCoordinator() {}
 
+  /** Live, dimension-only activity dump. Never create an observation or schedule work to answer a diagnostic. */
+  @UiThread
+  public static void dumpGeometry(@NonNull FragmentActivity activity, @NonNull String prefix,
+                                  @NonNull PrintWriter writer)
+  {
+    if (!BuildConfig.IS_IN_CAR || !isActivityAlive(activity))
+      return;
+    final Observation observation = OBSERVATIONS.get(activity);
+    if (observation == null || observation.taskId < 0 || observation.taskId != activity.getTaskId())
+      return;
+    final MapView map = observation.mapView;
+    final View content = observation.content;
+    if (map == null || content == null || !isRecoveryHostReady(activity, map) || !content.isAttachedToWindow()
+        || map != activity.findViewById(R.id.map) || content != activity.findViewById(android.R.id.content))
+      return;
+    final android.view.Surface surface = map.getHolder().getSurface();
+    writer.println(prefix + "InCarGeometry task=" + observation.taskId + " epoch=" + observation.geometryEpoch
+                   + " decor=" + dimensions(content.getRootView()) + " content=" + dimensions(content)
+                   + " container=" + dimensions(activity.findViewById(R.id.map_container))
+                   + " expected=" + observation.expectedWidth + "x" + observation.expectedHeight
+                   + " map=" + dimensions(map) + " surface=" + map.getSurfaceFrameWidth() + "x"
+                   + map.getSurfaceFrameHeight() + " applied=" + map.getLastAppliedSurfaceWidth() + "x"
+                   + map.getLastAppliedSurfaceHeight() + " valid=" + (surface != null && surface.isValid() ? 1 : 0));
+  }
+
+  @NonNull
+  private static String dimensions(@Nullable View view)
+  {
+    return view == null ? "0x0" : view.getWidth() + "x" + view.getHeight();
+  }
+
   @UiThread
   public static void onPresentationChanged(@NonNull FragmentActivity activity)
   {
@@ -155,7 +187,11 @@ public final class InCarWindowGeometryCoordinator
       observation = new Observation();
       OBSERVATIONS.put(activity, observation);
     }
+    return observation;
+  }
 
+  private static void bindViews(@NonNull FragmentActivity activity, @NonNull Observation observation)
+  {
     final View content = activity.findViewById(android.R.id.content);
     if (content != observation.content)
     {
@@ -176,7 +212,6 @@ public final class InCarWindowGeometryCoordinator
     }
 
     bindMapView(activity, observation);
-    return observation;
   }
 
   private static void bindMapView(@NonNull FragmentActivity activity, @NonNull Observation observation)
@@ -266,7 +301,8 @@ public final class InCarWindowGeometryCoordinator
     if (!isGenerationCurrent(generation, observation.transitionGeneration) || !isActivityAlive(activity))
       return;
 
-    ensureObservation(activity);
+    // Resolve the current views once per pass, including delayed layout retries.
+    bindViews(activity, observation);
     final View content = observation.content;
     if (content == null)
       return;
@@ -285,9 +321,10 @@ public final class InCarWindowGeometryCoordinator
 
     final int taskId = activity.getTaskId();
     final int activityInstanceId = System.identityHashCode(activity);
-    if (shouldStartNewGeometryEpoch(observation.expectedWidth, observation.expectedHeight, observation.taskId,
-                                    observation.activityInstanceId, expectedWidth, expectedHeight, taskId,
-                                    activityInstanceId))
+    final boolean geometryChanged = shouldStartNewGeometryEpoch(
+        observation.expectedWidth, observation.expectedHeight, observation.taskId, observation.activityInstanceId,
+        expectedWidth, expectedHeight, taskId, activityInstanceId);
+    if (geometryChanged)
     {
       invalidateStartupSurface(activity);
       observation.geometryEpoch++;
@@ -298,7 +335,8 @@ public final class InCarWindowGeometryCoordinator
       resetRecoveryState(observation);
     }
 
-    logSnapshot(activity, observation, reason);
+    if (geometryChanged || !"PRESENTATION_CHANGED".equals(reason))
+      logSnapshot(activity, observation, reason);
     if ("SURFACE_DESTROYED".equals(reason))
       return;
     scheduleConvergenceCheck(activity, observation, generation, MAX_CONVERGENCE_CHECKS);
@@ -355,8 +393,9 @@ public final class InCarWindowGeometryCoordinator
             && app.organicmaps.incar.InCarCompactStartupState.INSTANCE.surface(
                 System.identityHashCode(activity), observation.expectedWidth, observation.expectedHeight))
           app.organicmaps.incar.InCarCompactStartupProvider.changed(activity);
-        Logger.d(TAG, "Window geometry converged: epoch=" + observation.geometryEpoch + " generation=" + generation
-                          + " size=" + observation.expectedWidth + "x" + observation.expectedHeight);
+        if (observation.presentationWaitStarted < 0)
+          Logger.d(TAG, "Window geometry converged: epoch=" + observation.geometryEpoch + " generation=" + generation
+                            + " size=" + observation.expectedWidth + "x" + observation.expectedHeight);
         verifyPresentation(activity, observation, mapView, generation);
         return;
       }
@@ -423,8 +462,9 @@ public final class InCarWindowGeometryCoordinator
                         + " generation=" + generation);
       return;
     }
-    Logger.d(TAG, "Waiting for frame presentation: epoch=" + observation.geometryEpoch + " elapsed=" + elapsed
-                      + " action=" + action);
+    if (elapsed == 0 || action != RecoveryAction.NONE)
+      Logger.d(TAG, "Waiting for frame presentation: epoch=" + observation.geometryEpoch + " elapsed=" + elapsed
+                        + " action=" + action);
     // Re-enter the existing geometry/host/token checks; never retain a stale Surface or task mutation.
     final Runnable retry = () ->
     {
@@ -604,7 +644,7 @@ public final class InCarWindowGeometryCoordinator
     Logger.i(
         TAG,
         "reason=" + reason + " transitionGen=" + observation.transitionGeneration
-            + " epoch=" + observation.geometryEpoch + " task=" + activity.getTaskId() + " activity="
+            + " epoch=" + observation.geometryEpoch + " task=" + observation.taskId + " activity="
             + System.identityHashCode(activity) + " lifecycle=" + activity.getLifecycle().getCurrentState()
             + " multi=" + multi + " pip=" + pip + " config=" + config.screenWidthDp + "x" + config.screenHeightDp
             + "/" + config.orientation + " expected=" + observation.expectedWidth + "x" + observation.expectedHeight

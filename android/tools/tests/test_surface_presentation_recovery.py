@@ -38,7 +38,8 @@ public static void clear(){tasks.clear();android.os.SystemClock.now=0;}
 public static void drain(long until){int n=0;while(true){Task t=tasks.stream().min(java.util.Comparator.comparingLong(Task::at)).orElse(null);if(t==null||t.at()>until)break;tasks.remove(t);android.os.SystemClock.now=t.at();t.work().run();if(++n>500)throw new AssertionError("unbounded callbacks");}android.os.SystemClock.now=until;}
 public boolean postOnAnimation(Runnable r){return postDelayed(r,16);}public boolean postDelayed(Runnable r,long d){tasks.add(new Task(r,android.os.SystemClock.now+d));return true;}
 public boolean removeCallbacks(Runnable r){return tasks.removeIf(t->t.work()==r);}
-public int getWidth(){return 800;}public int getHeight(){return 480;}
+public int width=800,height=480;public View root=this;
+public View getRootView(){return root;}public int getWidth(){return width;}public int getHeight(){return height;}
 public OnLayoutChangeListener layout;
 public void addOnLayoutChangeListener(OnLayoutChangeListener l){layout=l;}
 public void removeOnLayoutChangeListener(OnLayoutChangeListener l){if(layout==l)layout=null;}
@@ -49,9 +50,10 @@ public void requestLayout(){}public boolean isAttachedToWindow(){return true;}
             'androidx/lifecycle/Lifecycle.java': 'package androidx.lifecycle;public class Lifecycle {public enum State {CREATED,STARTED,RESUMED;public boolean isAtLeast(State s){return ordinal()>=s.ordinal();}}public State state=State.RESUMED;public State getCurrentState(){return state;}}',
             'androidx/fragment/app/FragmentActivity.java': '''package androidx.fragment.app;
 public class FragmentActivity {
+public int lookups,taskReads;
 public android.view.View content=new android.view.View();public app.organicmaps.sdk.MapView map=new app.organicmaps.sdk.MapView();public androidx.lifecycle.Lifecycle life=new androidx.lifecycle.Lifecycle();public boolean destroyed;
-@SuppressWarnings("unchecked") public <T extends android.view.View>T findViewById(int id){return (T)(id==app.organicmaps.R.id.map?map:content);}
-public boolean isFinishing(){return false;}public boolean isDestroyed(){return destroyed;}public int getTaskId(){return 42;}
+@SuppressWarnings("unchecked") public <T extends android.view.View>T findViewById(int id){lookups++;return (T)(id==app.organicmaps.R.id.map?map:content);}
+public boolean isFinishing(){return false;}public boolean isDestroyed(){return destroyed;}public int getTaskId(){taskReads++;return 42;}
 public androidx.lifecycle.Lifecycle getLifecycle(){return life;}public android.content.res.Resources getResources(){return new android.content.res.Resources();}
 public android.content.Intent getIntent(){return null;}public boolean isInMultiWindowMode(){return false;}public boolean isInPictureInPictureMode(){return false;}
 }''',
@@ -63,11 +65,12 @@ public android.content.Intent getIntent(){return null;}public boolean isInMultiW
             'app/organicmaps/MwmActivity.java': 'package app.organicmaps;public class MwmActivity extends androidx.fragment.app.FragmentActivity {}',
             'app/organicmaps/util/InCarVisuals.java': 'package app.organicmaps.util;public class InCarVisuals {public enum TransitionReason {RESUME,WINDOW_FOCUS,CONFIGURATION}public static void reconcile(Object a,TransitionReason r){}public static void release(Object a){}}',
             'app/organicmaps/incar/InCarCompactStartupProvider.java': 'package app.organicmaps.incar;public class InCarCompactStartupProvider {public static int changes;public static void changed(Object a){changes++;}}',
-            'app/organicmaps/sdk/util/log/Logger.java': 'package app.organicmaps.sdk.util.log;public class Logger {public static void d(String t,String s){}public static void w(String t,String s){}public static void i(String t,String s){}}',
+            'app/organicmaps/sdk/util/log/Logger.java': 'package app.organicmaps.sdk.util.log;public class Logger {public static int info,debug;public static void d(String t,String s){debug++;}public static void w(String t,String s){}public static void i(String t,String s){info++;}}',
             'app/organicmaps/sdk/MapView.java': '''package app.organicmaps.sdk;
 public class MapView extends android.view.View {
 public int reapply,reattach;public boolean safe=true;public android.view.Surface surface=new android.view.Surface();
-public int getSurfaceFrameWidth(){return 800;}public int getSurfaceFrameHeight(){return 480;}
+public int sw=800,sh=480;
+public int getSurfaceFrameWidth(){return sw;}public int getSurfaceFrameHeight(){return sh;}
 public int getLastAppliedSurfaceWidth(){return 800;}public int getLastAppliedSurfaceHeight(){return 480;}
 public boolean isSurfaceAttachmentRecoveryAllowed(){return safe;}
 public boolean requestSurfaceSizeFromLayout(){throw new AssertionError("converged surface resized");}
@@ -78,11 +81,16 @@ final android.view.SurfaceHolder holder=new android.view.SurfaceHolder(){
  public android.view.Surface getSurface(){return surface;}};
 public android.view.SurfaceHolder getHolder(){return holder;}
 }''',
-            'Harness.java': '''import app.organicmaps.util.*;import app.organicmaps.incar.*;import app.organicmaps.MwmActivity;import android.view.View;
+            'Harness.java': '''import app.organicmaps.util.*;import app.organicmaps.incar.*;import app.organicmaps.MwmActivity;import android.view.View;import app.organicmaps.sdk.util.log.Logger;
 class Harness {
 static final InCarCompactStartupState state=InCarCompactStartupState.INSTANCE;
 static MwmActivity start(boolean observed){View.clear();MwmActivity a=new MwmActivity();int id=System.identityHashCode(a);state.created(id,42);state.nativeReady(id);state.attached(id,true);if(observed)state.presentationRequired(id);InCarWindowGeometryCoordinator.reconcile(a,InCarVisuals.TransitionReason.RESUME);return a;}
 static void check(boolean v){if(!v)throw new AssertionError();}
+static String readGeometry(MwmActivity a){
+  var result=new java.io.StringWriter();
+  InCarWindowGeometryCoordinator.dumpGeometry(a,"  ",new java.io.PrintWriter(result));
+  return result.toString().trim();
+}
 public static void main(String[] args){
 MwmActivity a=start(true);View.drain(1499);check(a.map.reapply==0&&a.map.reattach==0);
 View.drain(2900);check(a.map.reapply==1&&a.map.reattach==0);View.drain(10000);check(a.map.reapply==1&&a.map.reattach==1);
@@ -117,6 +125,28 @@ state.presentation(owner,false,2);InCarWindowGeometryCoordinator.onPresentationC
 View.drain(10300);check(a.map.reapply==0&&a.map.reattach==0);
 View.drain(11100);check(a.map.reapply==1&&a.map.reattach==0);
 InCarWindowGeometryCoordinator.release(a);
+// A single resume and unchanged presentation observation must not duplicate full snapshots.
+Logger.info=Logger.debug=0;
+a=start(true);int initialLookups=a.lookups,initialTaskReads=a.taskReads;
+View.drain(1200);InCarWindowGeometryCoordinator.onPresentationChanged(a);View.drain(1400);
+if(initialLookups>3||initialTaskReads>1||Logger.info!=1||Logger.debug>3)
+  throw new AssertionError("lookups="+initialLookups+" task reads="+initialTaskReads+" snapshots="+Logger.info+" debug="+Logger.debug);
+InCarWindowGeometryCoordinator.release(a);
+// A full-size decor can coexist with a stale client or native surface. Only inspect bound views.
+a=start(false);View.drain(300);
+a.content.root=new View();a.content.root.width=1280;a.content.root.height=720;
+a.content.width=1227;a.content.height=720;a.map.width=1131;a.map.height=561;
+a.map.sw=1100;a.map.sh=550;
+int readBefore=InCarCompactStartupProvider.changes;
+String snapshot=readGeometry(a);
+if(!snapshot.equals("InCarGeometry task=42 epoch=1 decor=1280x720 content=1227x720 container=1227x720 expected=800x480 map=1131x561 surface=1100x550 applied=800x480 valid=1"))
+  throw new AssertionError("geometry: "+snapshot);
+check(View.queued()==0&&a.map.reapply==0&&a.map.reattach==0&&readBefore==InCarCompactStartupProvider.changes);
+a.map.surface.valid=false;check(readGeometry(a).endsWith("valid=0"));
+a.life.state=androidx.lifecycle.Lifecycle.State.STARTED;check(readGeometry(a).isEmpty());
+a.life.state=androidx.lifecycle.Lifecycle.State.RESUMED;
+a.map=new app.organicmaps.sdk.MapView();check(readGeometry(a).isEmpty());
+InCarWindowGeometryCoordinator.release(a);check(readGeometry(a).isEmpty()&&a.map.callback==null);
 // A dequeued old frame loses its generation but must not clear the newer cancellation handle.
 a=start(false);View.drain(100);
 InCarWindowGeometryCoordinator.onPresentationChanged(a);

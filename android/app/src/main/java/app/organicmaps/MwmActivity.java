@@ -145,6 +145,8 @@ import app.organicmaps.widget.placepage.PlacePageController;
 import app.organicmaps.widget.placepage.PlacePageViewModel;
 import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import java.io.FileDescriptor;
+import java.io.PrintWriter;
 import java.util.ArrayList;
 import java.util.Objects;
 
@@ -255,6 +257,15 @@ public class MwmActivity extends BaseMwmFragmentActivity
   public static Intent createShowMapIntent(@NonNull Context context, @Nullable String countryId)
   {
     return new Intent(context, DownloadResourcesLegacyActivity.class).putExtra(EXTRA_COUNTRY_ID, countryId);
+  }
+
+  @Override
+  public void dump(@NonNull String prefix, @Nullable FileDescriptor fd, @NonNull PrintWriter writer,
+                   @Nullable String[] args)
+  {
+    super.dump(prefix, fd, writer, args);
+    if (BuildConfig.IS_IN_CAR)
+      app.organicmaps.util.InCarWindowGeometryCoordinator.dumpGeometry(this, prefix, writer);
   }
 
   @Override
