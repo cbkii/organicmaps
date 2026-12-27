@@ -98,6 +98,16 @@ inline Platform & GetPlatform() { static Platform platform; return platform; }
                     header.touch()
             self.build(root, [SUPPORT / 'world_download_owner.cpp'], ['-D_GLIBCXX_ASSERTIONS'])
 
+    def test_metalines_discard_partial_cache_when_map_disappears(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ('indexer/feature_decl.hpp', 'geometry/spline.hpp', 'drape_frontend/map_data_provider.hpp',
+                         'coding/files_container.hpp', 'coding/varint.hpp', 'defines.hpp'):
+                header = root / name
+                header.parent.mkdir(parents=True, exist_ok=True)
+                header.touch()
+            self.build(root, [SUPPORT / 'metaline_owner.cpp'], ['-O2', '-D_GLIBCXX_ASSERTIONS'])
+
     def test_complete_message_queue_owner_and_retained_course_tests(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
