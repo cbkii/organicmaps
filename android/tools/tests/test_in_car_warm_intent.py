@@ -47,7 +47,9 @@ class Warm extends Base {
   static class BuildConfig { static boolean IS_IN_CAR = true; }
   static class Map {
     static boolean isEngineCreated() { return true; }
-    boolean mSurfaceCreated, mSurfaceAttached, mRequireResize, retainContext;
+    final Object mHost = new Object();
+    static Object sSurfaceOwner;
+    boolean mSurfaceCreated, mSurfaceAvailable, mRequireResize, retainContext;
     long mPresentationOwner;
     final String TAG = "Map";
     static class Logger { static void d(String tag, String msg) {} }
@@ -93,7 +95,8 @@ class Warm extends Base {
   }
   void resume() { onResumeFragments(); }
   void attach() {
-    mMap.mSurfaceCreated = mMap.mSurfaceAttached = true;
+    Map.sSurfaceOwner = mMap.mHost;
+    mMap.mSurfaceCreated = mMap.mSurfaceAvailable = true;
     mMap.mRequireResize = true;
   }
   void resize(boolean valid, int width) {

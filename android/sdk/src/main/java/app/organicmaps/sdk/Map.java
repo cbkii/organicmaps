@@ -69,7 +69,13 @@ public final class Map
   private int mLastAppliedSurfaceHeight;
   private boolean mRequireResize;
   private boolean mSurfaceCreated;
-  private boolean mSurfaceAttached;
+  // The native engine has one surface and one pair of listeners. A replacement
+  // Activity can start before its predecessor receives surfaceDestroyed/onStop.
+  // UI thread only. Tokens hold no reference to a View or Activity.
+  private static Object sSurfaceOwner;
+  private static Object sListenerOwner;
+  private final Object mHost = new Object();
+  private boolean mSurfaceAvailable;
   private long mPresentationOwner;
   private boolean mLaunchByDeepLink;
   @Nullable
@@ -108,14 +114,16 @@ public final class Map
   {
     final int x = offsetX < 0 ? mCurrentCompassOffsetX : offsetX;
     final int y = offsetY < 0 ? mCurrentCompassOffsetY : offsetY;
+    mCurrentCompassOffsetX = x;
+    mCurrentCompassOffsetY = y;
+    if (sSurfaceOwner != null && sSurfaceOwner != mHost)
+      return;
     final int navPadding = Utils.dimen(context, R.dimen.nav_frame_padding);
     final int marginX = Utils.dimen(context, R.dimen.margin_compass) + navPadding;
     final int marginY = Utils.dimen(context, R.dimen.margin_compass_top) + navPadding;
     nativeSetupWidget(WIDGET_COMPASS, mWidth - x - marginX, y + marginY, ANCHOR_CENTER);
-    if (forceRedraw && mSurfaceCreated)
+    if (forceRedraw && sSurfaceOwner == mHost)
       nativeApplyWidgets();
-    mCurrentCompassOffsetX = x;
-    mCurrentCompassOffsetY = y;
   }
 
   public static void onCompassUpdated(double north, boolean forceRedraw)
@@ -134,10 +142,12 @@ public final class Map
   {
     final int x = offsetX < 0 ? mBottomWidgetOffsetX : offsetX;
     final int y = offsetY < 0 ? mBottomWidgetOffsetY : offsetY;
-    updateRulerOffset(context, x, y);
-    updateAttributionOffset(context, x, y);
     mBottomWidgetOffsetX = x;
     mBottomWidgetOffsetY = y;
+    if (sSurfaceOwner != mHost)
+      return;
+    setupBottomWidgets(context);
+    nativeApplyWidgets();
   }
 
   /**
@@ -147,7 +157,8 @@ public final class Map
    */
   public void updateMyPositionRoutingOffset(int offsetY)
   {
-    nativeUpdateMyPositionRoutingOffset(offsetY);
+    if (sSurfaceOwner == null || sSurfaceOwner == mHost)
+      nativeUpdateMyPositionRoutingOffset(offsetY);
   }
 
   public void onSurfaceCreated(final Context context, final Surface surface, Rect surfaceFrame, int surfaceDpi)
@@ -156,6 +167,19 @@ public final class Map
 
     ++mPresentationOwner;
     Logger.d(TAG, "mSurfaceCreated = " + mSurfaceCreated);
+    if (sListenerOwner != null && sListenerOwner != mHost)
+    {
+      // The other host is foreground. Its window must survive this late callback.
+      mSurfaceAvailable = true;
+      return;
+    }
+    mSurfaceAvailable = false;
+    if (sSurfaceOwner != null)
+    {
+      // Transfer like a configuration change. Never overwrite a live EGL window.
+      sSurfaceOwner = null;
+      nativeDetachSurface(false);
+    }
     if (nativeIsEngineCreated())
     {
       if (sCurrentDpi != surfaceDpi)
@@ -172,7 +196,8 @@ public final class Map
         return;
       }
       mSurfaceCreated = true;
-      mSurfaceAttached = true;
+      sSurfaceOwner = mHost;
+      mSurfaceAvailable = true;
       mRequireResize = true;
       observePresentation();
       nativeResumeSurfaceRendering();
@@ -198,7 +223,8 @@ public final class Map
       UiThread.runLater(mLocationHelper::onExitFromFirstRun);
 
     mSurfaceCreated = true;
-    mSurfaceAttached = true;
+    sSurfaceOwner = mHost;
+    mSurfaceAvailable = true;
     observePresentation();
     if (mMapRenderingListener != null)
       mMapRenderingListener.onRenderingCreated();
@@ -211,7 +237,7 @@ public final class Map
     final int width = surfaceFrame.width();
     final int height = surfaceFrame.height();
     Logger.d(TAG, "mSurfaceCreated = " + mSurfaceCreated + ", size = " + width + "x" + height);
-    if (!mSurfaceAttached || !surface.isValid())
+    if (sSurfaceOwner != mHost || !surface.isValid())
       return;
     if (!shouldApplySurfaceChange(mSurfaceCreated, mRequireResize, isSurfaceCreating, width, height,
                                   mLastAppliedSurfaceWidth, mLastAppliedSurfaceHeight))
@@ -242,20 +268,29 @@ public final class Map
   public void onSurfaceDestroyed(boolean activityIsChangingConfigurations)
   {
     ++mPresentationOwner;
-    Logger.d(TAG, "mSurfaceCreated = " + mSurfaceCreated + ", mSurfaceAttached = " + mSurfaceAttached);
-    if (!mSurfaceCreated || !mSurfaceAttached)
+    mSurfaceAvailable = false;
+    if (sSurfaceOwner != mHost)
       return;
 
+    sSurfaceOwner = null;
     nativeDetachSurface(!activityIsChangingConfigurations);
     mSurfaceCreated = !nativeDestroySurfaceOnDetach();
-    mSurfaceAttached = false;
     if (mMapRenderingListener != null)
       mMapRenderingListener.onRenderingDetached();
   }
 
   public void setMapRenderingListener(MapRenderingListener mapRenderingListener)
   {
+    if (mMapRenderingListener == mapRenderingListener)
+      return;
     mMapRenderingListener = mapRenderingListener;
+    if (sListenerOwner == mHost)
+    {
+      if (mapRenderingListener == null)
+        onStop();
+      else
+        onStart();
+    }
   }
 
   public void setCallbackUnsupported(CallbackUnsupported callback)
@@ -274,6 +309,9 @@ public final class Map
 
   public void onStart()
   {
+    if (sListenerOwner != null && sListenerOwner != mHost && sSurfaceOwner != mHost)
+      nativeSetPresentationListener(null);
+    sListenerOwner = mHost;
     nativeSetRenderingInitializationFinishedListener(mMapRenderingListener);
     observePresentation();
   }
@@ -281,6 +319,9 @@ public final class Map
   public void onStop()
   {
     ++mPresentationOwner;
+    if (sListenerOwner != mHost)
+      return;
+    sListenerOwner = null;
     nativeSetPresentationListener(null);
     nativeSetRenderingInitializationFinishedListener(null);
   }
@@ -289,14 +330,15 @@ public final class Map
   {
     final MapRenderingListener listener = mMapRenderingListener;
     final long owner = ++mPresentationOwner;
-    if (listener == null || !mSurfaceAttached)
+    if (listener == null || sListenerOwner != mHost || sSurfaceOwner != mHost)
       return;
     boolean observed = nativeSetPresentationListener(new MapRenderingListener() {
       @Override
       public void onRenderingPresentationChanged(boolean ready, long generation)
       {
         UiThread.runLater(() -> {
-          if (owner == mPresentationOwner && mSurfaceAttached && listener == mMapRenderingListener)
+          if (owner == mPresentationOwner && sListenerOwner == mHost && sSurfaceOwner == mHost &&
+              listener == mMapRenderingListener)
             listener.onRenderingPresentationChanged(ready, generation);
         });
       }
@@ -308,26 +350,33 @@ public final class Map
   public void onPause()
   {
     // Pause/Resume can be called without surface creation/destroy.
-    if (mSurfaceAttached)
+    if (sSurfaceOwner == mHost)
       nativePauseSurfaceRendering();
   }
 
   public void onResume()
   {
     // Pause/Resume can be called without surface creation/destroy.
-    if (mSurfaceAttached)
+    if (sListenerOwner != mHost)
+      onStart();
+    if (sSurfaceOwner == mHost)
       nativeResumeSurfaceRendering();
   }
 
   public boolean isContextCreated()
   {
-    return mSurfaceCreated;
+    return mSurfaceCreated && (sSurfaceOwner == null || sSurfaceOwner == mHost);
+  }
+
+  boolean needsSurfaceRestore()
+  {
+    return mSurfaceAvailable && sSurfaceOwner != mHost;
   }
 
   boolean hasReadySurface()
   {
     // A Vulkan context can outlive its surface. Reattachment also needs a valid resize.
-    return mSurfaceAttached && !mRequireResize;
+    return sSurfaceOwner == mHost && !mRequireResize;
   }
 
   int getLastAppliedSurfaceWidth()
@@ -400,7 +449,7 @@ public final class Map
     mWidth = width;
 
     nativeCleanWidgets();
-    updateBottomWidgetsOffset(context, mBottomWidgetOffsetX, mBottomWidgetOffsetY);
+    setupBottomWidgets(context);
     if (mDisplayType == DisplayType.Device)
     {
       nativeSetupWidget(WIDGET_SCALE_FPS_LABEL, Utils.dimen(context, R.dimen.margin_base),
@@ -411,27 +460,19 @@ public final class Map
     {
       nativeSetupWidget(WIDGET_SCALE_FPS_LABEL, (float) mWidth / 2 + Utils.dimen(context, R.dimen.margin_base) * 2,
                         Utils.dimen(context, R.dimen.margin_base), ANCHOR_LEFT_TOP);
-      updateCompassOffset(context, mWidth, mCurrentCompassOffsetY, true);
+      updateCompassOffset(context, mWidth, mCurrentCompassOffsetY, false);
     }
   }
 
-  private void updateRulerOffset(final Context context, int offsetX, int offsetY)
+  private void setupBottomWidgets(final Context context)
   {
-    // Raise the ruler a bit above the bottom edge so it stays visible over the search bar in compact mode.
+    // Publish the ruler and attribution together with the rest of the layout.
+    final int margin = Utils.dimen(context, R.dimen.margin_ruler);
+    final int x = margin + mBottomWidgetOffsetX;
+    final int y = mHeight - margin - mBottomWidgetOffsetY;
     final int additionalOffset = Utils.dimen(context, R.dimen.ruler_additional_offset);
-    nativeSetupWidget(WIDGET_RULER, Utils.dimen(context, R.dimen.margin_ruler) + offsetX,
-                      mHeight - Utils.dimen(context, R.dimen.margin_ruler) - offsetY - additionalOffset,
-                      ANCHOR_LEFT_BOTTOM);
-    if (mSurfaceCreated)
-      nativeApplyWidgets();
-  }
-
-  private void updateAttributionOffset(final Context context, int offsetX, int offsetY)
-  {
-    nativeSetupWidget(WIDGET_COPYRIGHT, Utils.dimen(context, R.dimen.margin_ruler) + offsetX,
-                      mHeight - Utils.dimen(context, R.dimen.margin_ruler) - offsetY, ANCHOR_LEFT_BOTTOM);
-    if (mSurfaceCreated)
-      nativeApplyWidgets();
+    nativeSetupWidget(WIDGET_RULER, x, y - additionalOffset, ANCHOR_LEFT_BOTTOM);
+    nativeSetupWidget(WIDGET_COPYRIGHT, x, y, ANCHOR_LEFT_BOTTOM);
   }
 
   // Engine

@@ -186,7 +186,8 @@ public class MapView extends SurfaceView
       return false;
 
     mMap.onSurfaceChanged(getContext(), surface, frame, false /* isSurfaceCreating */);
-    return mMap.getLastAppliedSurfaceWidth() == frame.width() && mMap.getLastAppliedSurfaceHeight() == frame.height();
+    return mMap.hasReadySurface() && mMap.getLastAppliedSurfaceWidth() == frame.width() &&
+           mMap.getLastAppliedSurfaceHeight() == frame.height();
   }
 
   /**
@@ -209,7 +210,8 @@ public class MapView extends SurfaceView
       mMap.onSurfaceDestroyed(true /* activityIsChangingConfigurations */);
       mMap.onSurfaceCreated(getContext(), surface, frame, ConfigurationHelper.getDensityDpi(getResources()));
       mMap.onSurfaceChanged(getContext(), surface, frame, false /* isSurfaceCreating */);
-      return mMap.getLastAppliedSurfaceWidth() == frame.width() && mMap.getLastAppliedSurfaceHeight() == frame.height();
+      return mMap.hasReadySurface() && mMap.getLastAppliedSurfaceWidth() == frame.width() &&
+             mMap.getLastAppliedSurfaceHeight() == frame.height();
     }
     catch (RuntimeException error)
     {

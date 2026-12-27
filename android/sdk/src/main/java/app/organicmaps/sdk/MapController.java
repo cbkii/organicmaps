@@ -81,6 +81,9 @@ public class MapController implements DefaultLifecycleObserver
   {
     Logger.d(TAG);
     mMap.onResume();
+    // A still-valid holder may outlive another Activity using the shared engine.
+    if (mMap.needsSurfaceRestore())
+      mMapView.recoverSurfaceAttachment();
   }
 
   @Override
