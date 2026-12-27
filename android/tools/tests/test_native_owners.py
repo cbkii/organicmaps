@@ -142,6 +142,18 @@ inline Platform & GetPlatform() { static Platform platform; return platform; }
             self.build(root, [SUPPORT / 'extrapolator_owner.cpp', ROOT / 'libs/map/extrapolation/extrapolator.cpp',
                               ROOT / 'libs/geometry/distance_on_sphere.cpp'], ['-O2', '-ffast-math'])
 
+    def test_download_terminal_and_owner_cancellation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.boundaries(root)
+            for stub in ('base/logging', 'base/thread', 'base/macros', 'defines', 'platform/gui_thread',
+                         'platform/http_client', 'platform/platform', 'coding/file_writer', 'coding/file_reader',
+                         'coding/varint', 'coding/internal/file_data'):
+                path = root / (stub + '.hpp')
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            self.build(root, [SUPPORT / 'file_download.cpp'], ['-URELEASE', '-DDEBUG', '-D_GLIBCXX_ASSERTIONS'])
+
     def test_world_resource_download_replacement_and_cancel(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

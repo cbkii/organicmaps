@@ -133,7 +133,15 @@ class FileHttpRequest : public HttpRequest
     {
       m_progress.m_bytesDownloaded += (endRange - begRange) + 1;
       if (m_onProgress)
-        m_onProgress(*this);
+      {
+        // The observer may cancel and destroy the request, including its stored callback.
+        auto const alive = m_alive;
+        auto progress = std::move(m_onProgress);
+        progress(*this);
+        if (!alive->load(std::memory_order_acquire))
+          return;
+        m_onProgress = std::move(progress);
+      }
     }
     else
     {
@@ -157,6 +165,11 @@ class FileHttpRequest : public HttpRequest
     if (m_status == DownloadStatus::InProgress)
       return;
 
+    FinishDownloading();
+  }
+
+  void FinishDownloading()
+  {
     // 1. Save downloaded chunks if some error occurred.
     if (m_status == DownloadStatus::Failed || m_status == DownloadStatus::FileNotFound)
       SaveResumeChunks();
@@ -170,7 +183,22 @@ class FileHttpRequest : public HttpRequest
     }
 
     // 3. Finish downloading.
-    m_onFinish(*this);
+    auto finish = std::move(m_onFinish);
+    finish(*this);
+  }
+
+  void CompleteLater(DownloadStatus status)
+  {
+    // Complete after the caller has taken ownership, like the transport callbacks.
+    auto const posted = platform::GuiThread().Push([this, alive = m_alive, status]
+    {
+      if (!alive->load(std::memory_order_acquire))
+        return;
+      ASSERT(IsCalledOnOriginalThread(), ());
+      m_status = status;
+      FinishDownloading();
+    });
+    CHECK(posted.m_isSuccess, (m_filePath));
   }
 
   void SaveResumeChunks()
@@ -192,8 +220,6 @@ public:
     , m_goodChunksCount(0)
     , m_doCleanOnCancel(doCleanOnCancel)
   {
-    ASSERT(!urls.empty(), ());
-
     // Load resume downloading information.
     m_progress.m_bytesDownloaded = m_strategy.LoadOrInitChunks(m_filePath + RESUME_FILE_EXTENSION, fileSize, chunkSize);
     m_progress.m_bytesTotal = fileSize;
@@ -224,7 +250,11 @@ public:
       FileWriter writer(m_downloadingPath, openMode);
     }
     Platform::DisableBackupForFile(m_downloadingPath);
-    StartChunks();
+    auto const result = StartChunks();
+    if (result == ChunksDownloadStrategy::EDownloadFailed)
+      CompleteLater(DownloadStatus::Failed);
+    else if (result == ChunksDownloadStrategy::EDownloadSucceeded)
+      CompleteLater(DownloadStatus::Completed);
   }
 
   ~FileHttpRequest() override
