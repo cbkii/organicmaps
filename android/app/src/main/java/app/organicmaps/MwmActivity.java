@@ -1096,7 +1096,7 @@ public class MwmActivity extends BaseMwmFragmentActivity
   @Override
   protected void onSaveInstanceState(@NonNull Bundle outState)
   {
-    RoutingController.get().onSaveState();
+    RoutingController.get().onSaveState(this);
 
     Integer sheetState = mSearchPageViewModel.getSearchPageLastState().getValue();
     boolean isSearchActive = Boolean.TRUE.equals(mSearchPageViewModel.getSearchEnabled().getValue())
@@ -1222,7 +1222,7 @@ public class MwmActivity extends BaseMwmFragmentActivity
   protected void onResumeFragments()
   {
     super.onResumeFragments();
-    RoutingController.get().restore();
+    RoutingController.get().restore(this);
     if (BuildConfig.IS_IN_CAR)
     {
       mInCarFragmentsResumed = true;
@@ -1371,7 +1371,7 @@ public class MwmActivity extends BaseMwmFragmentActivity
     if (mDisplayManager.isDeviceDisplayUsed() && !RoutingController.get().isNavigating())
       LocationState.nativeRemoveListener();
     // Attached unconditionally in onStart()
-    RoutingController.get().detach();
+    RoutingController.get().detach(this);
     MwmApplication.from(getApplicationContext()).getIsolinesManager().detach();
     Utils.keepScreenOn(false, getWindow());
 

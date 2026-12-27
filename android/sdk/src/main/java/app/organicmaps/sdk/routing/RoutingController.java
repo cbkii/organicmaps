@@ -206,8 +206,6 @@ public class RoutingController
   private TransitRouteInfo mCachedTransitRouteInfo;
 
   private boolean mRouteSaved;
-  private int mInvalidRoutePointsTransactionId;
-  private int mRemovingIntermediatePointsTransactionId;
 
   @SuppressWarnings("FieldCanBeLocal")
   private final RoutingListener mRoutingListener = new RoutingListener() {
@@ -220,16 +218,8 @@ public class RoutingController
       mLastMissingMaps = missingMaps;
       mContainsCachedResult = true;
 
-      if (mLastResultCode == ResultCodes.NO_ERROR)
-      {
+      if (mLastResultCode == ResultCodes.NO_ERROR || mLastResultCode == ResultCodes.HAS_WARNINGS)
         onBuiltRoute();
-      }
-      else if (mLastResultCode == ResultCodes.HAS_WARNINGS)
-      {
-        onBuiltRoute();
-        if (mContainer != null)
-          mContainer.onDrivingOptionsWarning();
-      }
 
       processRoutingEvent();
     }
@@ -275,17 +265,17 @@ public class RoutingController
 
   private void processRoutingEvent()
   {
-    if (!mContainsCachedResult || mContainer == null || mHasContainerSavedState)
+    final Container container = mContainer;
+    if (!mContainsCachedResult || container == null || mHasContainerSavedState)
       return;
 
     mContainsCachedResult = false;
-
-    if (isDrivingOptionsBuildError())
-      mContainer.onDrivingOptionsWarning();
-
     if (mLastResultCode == ResultCodes.NO_ERROR || mLastResultCode == ResultCodes.HAS_WARNINGS)
     {
-      updatePlan();
+      if (mLastResultCode == ResultCodes.HAS_WARNINGS)
+        container.onDrivingOptionsWarning();
+      if (mContainer == container)
+        updatePlan();
       return;
     }
 
@@ -304,10 +294,15 @@ public class RoutingController
       updateProgress();
     }
 
+    if (mContainer != container || mHasContainerSavedState)
+    {
+      mContainsCachedResult = true;
+      return;
+    }
     if (isDrivingOptionsBuildError())
-      mContainer.onDrivingOptionsBuildError();
+      container.onDrivingOptionsBuildError();
     else
-      mContainer.onCommonBuildError(mLastResultCode, mLastMissingMaps);
+      container.onCommonBuildError(mLastResultCode, mLastMissingMaps);
   }
 
   private boolean isDrivingOptionsBuildError()
@@ -359,9 +354,13 @@ public class RoutingController
 
   private void showRoutePlan(final @Nullable MapObject startPoint, final @Nullable MapObject endPoint)
   {
-    if (mContainer != null)
+    final Container container = mContainer;
+    if (container != null)
     {
-      mContainer.showRoutePlan(true, () -> {
+      final long revision = getRouteRevision();
+      container.showRoutePlan(true, () -> {
+        if (mContainer != container || !isPlanning() || getRouteRevision() != revision)
+          return;
         if (startPoint == null || endPoint == null)
           updatePlan();
         else
@@ -378,8 +377,6 @@ public class RoutingController
   public void initialize(@NonNull LocationHelper locationHelper)
   {
     mLastRouterType = Router.getLastUsed();
-    mInvalidRoutePointsTransactionId = Framework.nativeInvalidRoutePointsTransactionId();
-    mRemovingIntermediatePointsTransactionId = mInvalidRoutePointsTransactionId;
 
     Framework.nativeSetRoutingListener(mRoutingListener);
     Framework.nativeSetRouteProgressListener(mRoutingProgressListener);
@@ -390,30 +387,41 @@ public class RoutingController
     Framework.nativeSetRoutingLoadPointsListener(mRoutingLoadPointsListener);
   }
 
-  public void detach()
+  public void detach(@NonNull Container container)
   {
-    mContainer = null;
+    if (mContainer == container)
+      mContainer = null;
   }
 
   @MainThread
-  public void restore()
+  public void restore(@NonNull Container container)
   {
+    if (mContainer != container)
+      return;
     mHasContainerSavedState = false;
+    // A presentation callback may attach the next screen synchronously.
+    // Leave its UI and any cached result for that screen's own restore.
     if (isPlanning())
-      showRoutePlan();
-
-    if (mContainer != null)
     {
-      mContainer.showNavigation(isNavigating());
-      mContainer.updateMenu();
-      updateProgress();
+      container.showRoutePlan(true, null);
+      if (mContainer != container)
+        return;
     }
-    processRoutingEvent();
+    container.showNavigation(isNavigating());
+    if (mContainer != container)
+      return;
+    container.updateMenu();
+    if (mContainer != container)
+      return;
+    updateProgress();
+    if (mContainer == container)
+      processRoutingEvent();
   }
 
-  public void onSaveState()
+  public void onSaveState(@NonNull Container container)
   {
-    mHasContainerSavedState = true;
+    if (mContainer == container)
+      mHasContainerSavedState = true;
   }
 
   private void build()
@@ -588,7 +596,6 @@ public class RoutingController
     if (info == null)
       throw new AssertionError("A stop point must have the route point info!");
 
-    applyRemovingIntermediatePointsTransaction();
     Framework.nativeRemoveRoutePoint(info.mMarkType, info.mIntermediateIndex);
     if (isNavigating())
       transitionToPlanning();
@@ -629,10 +636,12 @@ public class RoutingController
     setState(State.PREPARE);
     cancelNavigation(false);
     startPlanning();
-    if (mContainer != null)
+    final Container container = mContainer;
+    if (container != null)
     {
-      mContainer.updateMenu();
-      mContainer.onResetToPlanningState();
+      container.updateMenu();
+      if (mContainer == container)
+        container.onResetToPlanningState();
     }
   }
 
@@ -676,7 +685,6 @@ public class RoutingController
 
     // Clear stale elevation preview marker.
     Framework.nativeRouteRemoveElevationActivePoint();
-    applyRemovingIntermediatePointsTransaction();
     if (deleteSavedRoute)
       Framework.nativeDeleteSavedRoutePoints();
     Framework.nativeCloseRouting();
@@ -725,39 +733,45 @@ public class RoutingController
 
   private void startPlanning(final @Nullable MapObject startPoint, final @Nullable MapObject endPoint)
   {
-    if (mContainer != null)
+    final Container container = mContainer;
+    if (container != null)
     {
       showRoutePlan(startPoint, endPoint);
-      mContainer.onPlanningStarted();
+      if (mContainer == container)
+        container.onPlanningStarted();
     }
   }
 
   private void cancelPlanning(boolean fireEvent)
   {
-    if (mContainer != null)
+    final Container container = mContainer;
+    if (container != null)
     {
-      mContainer.showRoutePlan(false, null);
-      if (fireEvent)
-        mContainer.onPlanningCancelled();
+      container.showRoutePlan(false, null);
+      if (fireEvent && mContainer == container)
+        container.onPlanningCancelled();
     }
   }
 
   private void startNavigation()
   {
-    if (mContainer != null)
+    final Container container = mContainer;
+    if (container != null)
     {
-      mContainer.showNavigation(true);
-      mContainer.onNavigationStarted();
+      container.showNavigation(true);
+      if (mContainer == container)
+        container.onNavigationStarted();
     }
   }
 
   private void cancelNavigation(boolean fireEvent)
   {
-    if (mContainer != null)
+    final Container container = mContainer;
+    if (container != null)
     {
-      mContainer.showNavigation(false);
-      if (fireEvent)
-        mContainer.onNavigationCancelled();
+      container.showNavigation(false);
+      if (fireEvent && mContainer == container)
+        container.onNavigationCancelled();
     }
   }
 
@@ -903,9 +917,6 @@ public class RoutingController
     final boolean hasEnd = endPoint != null;
     final boolean hasOnePointAtLeast = hasStart || hasEnd;
 
-    if (hasOnePointAtLeast)
-      applyRemovingIntermediatePointsTransaction();
-
     if (hasStart)
       addRoutePoint(RouteMarkType.Start, startPoint);
 
@@ -951,15 +962,7 @@ public class RoutingController
     Logger.d(TAG, "setStartPoint");
     MapObject startPoint = getStartPoint();
     MapObject endPoint = getEndPoint();
-    boolean isSamePoint = MapObject.same(startPoint, point);
-    if (point != null)
-    {
-      applyRemovingIntermediatePointsTransaction();
-      addRoutePoint(RouteMarkType.Start, point);
-      startPoint = getStartPoint();
-    }
-
-    if (isSamePoint)
+    if (MapObject.same(startPoint, point))
     {
       Logger.d(TAG, "setStartPoint: skip the same starting point");
       return false;
@@ -987,7 +990,6 @@ public class RoutingController
    * Sets ending point.
    * <ul>
    *   <li>If {@code point} is the same as starting point &mdash; swap points if ending point is set, skip otherwise.
-   *   <li>Set starting point to MyPosition if it was not set before.
    * </ul>
    * Route starts to build if both points were set.
    *
@@ -1006,16 +1008,7 @@ public class RoutingController
     Logger.d(TAG, "setEndPoint");
     MapObject startPoint = getStartPoint();
     MapObject endPoint = getEndPoint();
-    boolean isSamePoint = MapObject.same(endPoint, point);
-    if (point != null)
-    {
-      applyRemovingIntermediatePointsTransaction();
-
-      addRoutePoint(RouteMarkType.Finish, point);
-      endPoint = getEndPoint();
-    }
-
-    if (isSamePoint)
+    if (MapObject.same(endPoint, point))
       return false;
 
     if (point != null && point.sameAs(startPoint))
@@ -1104,8 +1097,6 @@ public class RoutingController
     mLastRouterType = router;
     Router.set(router);
 
-    cancelRemovingIntermediatePointsTransaction();
-
     if (getStartPoint() != null && getEndPoint() != null)
       build();
   }
@@ -1113,24 +1104,6 @@ public class RoutingController
   public Router getLastRouterType()
   {
     return mLastRouterType;
-  }
-
-  private void cancelRemovingIntermediatePointsTransaction()
-  {
-    if (mRemovingIntermediatePointsTransactionId == mInvalidRoutePointsTransactionId)
-      return;
-    Framework.nativeCancelRoutePointsTransaction(mRemovingIntermediatePointsTransactionId);
-    mRemovingIntermediatePointsTransactionId = mInvalidRoutePointsTransactionId;
-  }
-
-  private void applyRemovingIntermediatePointsTransaction()
-  {
-    // We have to apply removing intermediate points transaction each time
-    // we add/remove route points in the taxi mode.
-    if (mRemovingIntermediatePointsTransactionId == mInvalidRoutePointsTransactionId)
-      return;
-    Framework.nativeApplyRoutePointsTransaction(mRemovingIntermediatePointsTransactionId);
-    mRemovingIntermediatePointsTransactionId = mInvalidRoutePointsTransactionId;
   }
 
   public void onPoiSelected(@Nullable MapObject point)
