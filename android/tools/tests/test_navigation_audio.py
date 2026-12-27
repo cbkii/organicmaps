@@ -479,6 +479,57 @@ public class Menu {
 }
 '''}, 'Menu')
 
+    def test_language_install_respects_current_incar_mute(self):
+        src = (ROOT / 'app/src/main/java/app/organicmaps/settings/VoiceInstructionsSettingsFragment.java').read_text()
+        installed = src[src.index('  private void onInstallDataResult()'):src.index('  private void enableListeners(')]
+        select = src[src.index('  private void setLanguage(@NonNull'):src.index('  private void showVoiceControls(')]
+        run_probe({'Language.java': '''
+import java.util.Map;
+public class Language {
+  @interface NonNull {}
+  static class BuildConfig {static boolean IS_IN_CAR=true;}
+  static class LanguageData {boolean downloaded=true;}
+  static class TtsPlayer {
+    static final TtsPlayer INSTANCE=new TtsPlayer();
+    static boolean enabled,success=true;
+    static int writes,selections;
+    static void setEnabled(boolean value){writes++;enabled=value;}
+    boolean setLanguage(LanguageData lang){selections++;return success;}
+  }
+  final String mSelectedLanguage="en";
+  final LanguageData lang=new LanguageData();
+  final Map<String,LanguageData> mLanguages=Map.of(mSelectedLanguage,lang);
+  int updates;
+  void updateTts(){updates++;}
+''' + installed + select + '''
+  public static void main(String[] args){
+    Language s=new Language();
+    s.setLanguage(s.lang);
+    if(TtsPlayer.enabled||TtsPlayer.writes!=0||TtsPlayer.selections!=1||s.updates!=1)
+      throw new AssertionError("choosing a language unmuted navigation");
+    TtsPlayer.enabled=true;
+    s.onInstallDataResult();
+    if(!TtsPlayer.enabled||TtsPlayer.writes!=0||TtsPlayer.selections!=2)
+      throw new AssertionError("voice install changed enabled preference");
+    TtsPlayer.enabled=false;
+    s.onInstallDataResult();
+    if(TtsPlayer.enabled||TtsPlayer.writes!=0||TtsPlayer.selections!=3)
+      throw new AssertionError("late install overrode mute");
+    s.lang.downloaded=false;
+    s.onInstallDataResult();
+    if(TtsPlayer.selections!=3)throw new AssertionError("selected absent voice");
+    s.lang.downloaded=true;
+    BuildConfig.IS_IN_CAR=false;
+    TtsPlayer.success=false;
+    s.setLanguage(s.lang);
+    if(TtsPlayer.enabled||TtsPlayer.writes!=0)throw new AssertionError("failed selection unmuted");
+    TtsPlayer.success=true;
+    s.setLanguage(s.lang);
+    if(!TtsPlayer.enabled||TtsPlayer.writes!=1)throw new AssertionError("standard flavour changed");
+  }
+}
+'''}, 'Language')
+
     def test_parked_test_requires_explicit_enable_and_waits_for_engine(self):
         src = (ROOT / 'app/src/main/java/app/organicmaps/settings/VoiceInstructionsSettingsFragment.java').read_text()
         controls = src[src.index('  private void showVoiceControls('):src.index('  private void updateTts()')]

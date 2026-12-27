@@ -294,7 +294,8 @@ public class VoiceInstructionsSettingsFragment extends BaseXmlSettingsFragment
 
   private void setLanguage(@NonNull LanguageData lang)
   {
-    if (TtsPlayer.INSTANCE.setLanguage(lang))
+    // A voice download can finish after the driver has muted guidance.
+    if (TtsPlayer.INSTANCE.setLanguage(lang) && !BuildConfig.IS_IN_CAR)
       TtsPlayer.setEnabled(true);
     updateTts();
   }
