@@ -39,7 +39,11 @@ public static void drain(long until){int n=0;while(true){Task t=tasks.stream().m
 public boolean postOnAnimation(Runnable r){return postDelayed(r,16);}public boolean postDelayed(Runnable r,long d){tasks.add(new Task(r,android.os.SystemClock.now+d));return true;}
 public boolean removeCallbacks(Runnable r){return tasks.removeIf(t->t.work()==r);}
 public int getWidth(){return 800;}public int getHeight(){return 480;}
-public void addOnLayoutChangeListener(OnLayoutChangeListener l){}public void removeOnLayoutChangeListener(OnLayoutChangeListener l){}
+public OnLayoutChangeListener layout;
+public void addOnLayoutChangeListener(OnLayoutChangeListener l){layout=l;}
+public void removeOnLayoutChangeListener(OnLayoutChangeListener l){if(layout==l)layout=null;}
+public static Runnable dequeue(){return tasks.remove(0).work();}
+public static int queued(){return tasks.size();}
 public void requestLayout(){}public boolean isAttachedToWindow(){return true;}
 }''',
             'androidx/lifecycle/Lifecycle.java': 'package androidx.lifecycle;public class Lifecycle {public enum State {CREATED,STARTED,RESUMED;public boolean isAtLeast(State s){return ordinal()>=s.ordinal();}}public State state=State.RESUMED;public State getCurrentState(){return state;}}',
@@ -68,7 +72,11 @@ public int getLastAppliedSurfaceWidth(){return 800;}public int getLastAppliedSur
 public boolean isSurfaceAttachmentRecoveryAllowed(){return safe;}
 public boolean requestSurfaceSizeFromLayout(){throw new AssertionError("converged surface resized");}
 public boolean reapplyCurrentSurfaceSize(){reapply++;return true;}public boolean recoverSurfaceAttachment(){reattach++;return true;}
-public android.view.SurfaceHolder getHolder(){return new android.view.SurfaceHolder(){public void addCallback(Callback c){}public void removeCallback(Callback c){}public android.view.Surface getSurface(){return surface;}};}
+public android.view.SurfaceHolder.Callback callback;
+final android.view.SurfaceHolder holder=new android.view.SurfaceHolder(){
+ public void addCallback(Callback c){callback=c;}public void removeCallback(Callback c){if(callback==c)callback=null;}
+ public android.view.Surface getSurface(){return surface;}};
+public android.view.SurfaceHolder getHolder(){return holder;}
 }''',
             'Harness.java': '''import app.organicmaps.util.*;import app.organicmaps.incar.*;import app.organicmaps.MwmActivity;import android.view.View;
 class Harness {
@@ -109,6 +117,34 @@ state.presentation(owner,false,2);InCarWindowGeometryCoordinator.onPresentationC
 View.drain(10300);check(a.map.reapply==0&&a.map.reattach==0);
 View.drain(11100);check(a.map.reapply==1&&a.map.reattach==0);
 InCarWindowGeometryCoordinator.release(a);
+// A dequeued old frame loses its generation but must not clear the newer cancellation handle.
+a=start(false);View.drain(100);
+InCarWindowGeometryCoordinator.onPresentationChanged(a);
+var staleFrame=View.dequeue();
+InCarWindowGeometryCoordinator.onPresentationChanged(a);staleFrame.run();
+InCarWindowGeometryCoordinator.onPresentationChanged(a);
+if(View.queued()!=1)throw new AssertionError("stale frame left "+View.queued()+" pending callbacks");
+InCarWindowGeometryCoordinator.release(a);check(View.queued()==0);
+// A listener removed during callback delivery must never take ownership again.
+a=start(false);owner=System.identityHashCode(a);state.activity(owner,42,true);View.drain(200);check(state.ready());
+var oldMap=a.map;var oldSurface=oldMap.callback;var oldContent=a.content;var oldLayout=oldContent.layout;
+a.map=new app.organicmaps.sdk.MapView();a.content=new View();
+InCarWindowGeometryCoordinator.reconcile(a,InCarVisuals.TransitionReason.CONFIGURATION);View.drain(400);
+check(oldMap.callback==null&&oldContent.layout==null&&state.ready()&&View.queued()==0);
+int before=InCarCompactStartupProvider.changes;
+oldSurface.surfaceCreated(oldMap.getHolder());oldSurface.surfaceChanged(oldMap.getHolder(),1,800,480);
+oldSurface.surfaceDestroyed(oldMap.getHolder());oldLayout.onLayoutChange(oldContent,0,0,800,480,0,0,0,0);
+if(!state.ready()||View.queued()!=0||before!=InCarCompactStartupProvider.changes)
+  throw new AssertionError("stale owner: ready="+state.ready()+" queued="+View.queued()+" new signals="+(InCarCompactStartupProvider.changes-before));
+// The current holder must still revoke readiness, including an unchanged size.
+var current=a.map.callback;current.surfaceDestroyed(a.map.getHolder());check(!state.ready());
+Runnable dequeued=View.dequeue();var layout=a.content.layout;
+InCarWindowGeometryCoordinator.release(a);before=InCarCompactStartupProvider.changes;
+current.surfaceCreated(a.map.getHolder());current.surfaceChanged(a.map.getHolder(),1,800,480);
+current.surfaceDestroyed(a.map.getHolder());layout.onLayoutChange(a.content,0,0,800,480,0,0,0,0);
+dequeued.run();View.drain(20000);
+if(a.map.callback!=null||a.content.layout!=null||before!=InCarCompactStartupProvider.changes)
+  throw new AssertionError("released observation was resurrected");
 System.out.println("PASS actual coordinator frame wait, bounded methods, unknown evidence, recovery, pause, invalid surface, release, destroy and replacement");
 }}
 ''',

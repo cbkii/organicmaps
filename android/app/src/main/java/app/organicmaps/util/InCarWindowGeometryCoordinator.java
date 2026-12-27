@@ -134,9 +134,13 @@ public final class InCarWindowGeometryCoordinator
     final Observation observation = OBSERVATIONS.remove(activity);
     if (observation != null)
     {
+      // A callback already taken from the View queue can outlive removeCallbacks().
+      ++observation.transitionGeneration;
       cancelPendingGeometryWork(observation);
       if (observation.content != null && observation.layoutListener != null)
         observation.content.removeOnLayoutChangeListener(observation.layoutListener);
+      observation.content = null;
+      observation.layoutListener = null;
       unbindMapView(observation);
     }
     InCarVisuals.release(activity);
@@ -155,6 +159,7 @@ public final class InCarWindowGeometryCoordinator
     final View content = activity.findViewById(android.R.id.content);
     if (content != observation.content)
     {
+      cancelPendingGeometryWork(observation);
       if (observation.content != null && observation.layoutListener != null)
         observation.content.removeOnLayoutChangeListener(observation.layoutListener);
       observation.content = content;
@@ -163,7 +168,7 @@ public final class InCarWindowGeometryCoordinator
         final Observation state = observation;
         observation.layoutListener = (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) ->
         {
-          if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop)
+          if (v == state.content && (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop))
             scheduleGeometryOnly(activity, state, "ROOT_LAYOUT");
         };
         content.addOnLayoutChangeListener(observation.layoutListener);
@@ -190,18 +195,23 @@ public final class InCarWindowGeometryCoordinator
       @Override
       public void surfaceCreated(@NonNull SurfaceHolder holder)
       {
-        scheduleGeometryOnly(activity, state, "SURFACE_CREATED");
+        if (state.surfaceCallback == this)
+          scheduleGeometryOnly(activity, state, "SURFACE_CREATED");
       }
 
       @Override
       public void surfaceChanged(@NonNull SurfaceHolder holder, int format, int width, int height)
       {
-        scheduleGeometryOnly(activity, state, "SURFACE_CHANGED");
+        if (state.surfaceCallback == this)
+          scheduleGeometryOnly(activity, state, "SURFACE_CHANGED");
       }
 
       @Override
       public void surfaceDestroyed(@NonNull SurfaceHolder holder)
       {
+        // Android may still be iterating the old holder's callback list after a view replacement.
+        if (state.surfaceCallback != this)
+          return;
         if (activity instanceof app.organicmaps.MwmActivity)
           app.organicmaps.incar.InCarCompactStartupState.INSTANCE.attached(System.identityHashCode(activity), false);
         invalidateStartupSurface(activity);
@@ -242,8 +252,7 @@ public final class InCarWindowGeometryCoordinator
     final long generation = ++observation.transitionGeneration;
     final Runnable work = () ->
     {
-      observation.pendingGeometryWork = null;
-      if (!isGenerationCurrent(generation, observation.transitionGeneration) || !isActivityAlive(activity))
+      if (!consumeGeometryWork(activity, observation, generation))
         return;
       reconcileGeometryNow(activity, observation, reason, generation, MAX_INVALID_BOUNDS_RETRIES);
     };
@@ -306,8 +315,7 @@ public final class InCarWindowGeometryCoordinator
 
     final Runnable retry = () ->
     {
-      observation.pendingGeometryWork = null;
-      if (!isGenerationCurrent(generation, observation.transitionGeneration) || !isActivityAlive(activity))
+      if (!consumeGeometryWork(activity, observation, generation))
         return;
       reconcileGeometryNow(activity, observation, reason + "/RETRY", generation, retriesRemaining - 1);
     };
@@ -324,8 +332,7 @@ public final class InCarWindowGeometryCoordinator
 
     final Runnable verification = () ->
     {
-      observation.pendingGeometryWork = null;
-      if (!isGenerationCurrent(generation, observation.transitionGeneration) || !isActivityAlive(activity))
+      if (!consumeGeometryWork(activity, observation, generation))
         return;
 
       bindMapView(activity, observation);
@@ -421,8 +428,7 @@ public final class InCarWindowGeometryCoordinator
     // Re-enter the existing geometry/host/token checks; never retain a stale Surface or task mutation.
     final Runnable retry = () ->
     {
-      observation.pendingGeometryWork = null;
-      if (isGenerationCurrent(generation, observation.transitionGeneration) && isActivityAlive(activity))
+      if (consumeGeometryWork(activity, observation, generation))
         scheduleConvergenceCheck(activity, observation, generation, MAX_CONVERGENCE_CHECKS);
     };
     observation.pendingGeometryWork = retry;
@@ -490,6 +496,16 @@ public final class InCarWindowGeometryCoordinator
     observation.nativeReapplyAttempted = false;
     observation.surfaceReattachAttempted = false;
     observation.presentationWaitStarted = -1;
+  }
+
+  private static boolean consumeGeometryWork(@NonNull FragmentActivity activity, @NonNull Observation observation,
+                                             long generation)
+  {
+    // A superseded callback must leave the current generation's cancellation handle intact.
+    if (!isGenerationCurrent(generation, observation.transitionGeneration))
+      return false;
+    observation.pendingGeometryWork = null;
+    return isActivityAlive(activity);
   }
 
   private static void cancelPendingGeometryWork(@NonNull Observation observation)
