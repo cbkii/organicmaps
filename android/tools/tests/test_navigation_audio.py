@@ -22,6 +22,57 @@ def run_probe(files, main):
 
 
 class NavigationAudioTest(unittest.TestCase):
+    def test_accepted_in_car_start_enables_speech_once_before_presentation(self):
+        controller = (SOUND.parent / 'routing/RoutingController.java').read_text()
+        gate = controller[controller.index('  static final class RouteStartGate'):controller.index('  private static final RoutingController sInstance')]
+        start = controller[controller.index('  public long getRouteRevision()'):controller.index('  public void replaceStop(')]
+        run_probe({'Start.java': '''
+public class Start {
+  static final String TAG = "test";
+  static class Logger {static void d(String a,String b){} static void w(String a,String b){}}
+  static class Config {static boolean car = true; static boolean isInCar(){return car;}}
+  static class TtsPlayer {
+    static boolean enabled; static int requests;
+    static void setEnabled(boolean on){enabled=on; requests++;}
+  }
+  static class Framework {
+    static void nativeRouteRemoveElevationActivePoint(){}
+    static void nativeFollowRoute(){}
+  }
+  enum State { NAVIGATION }
+  boolean planning=true, built=true;
+  boolean isPlanning(){return planning;}
+  boolean isBuilt(){return built;}
+  void saveRoute(){}
+  void setState(State state){planning=false;}
+  void cancelPlanning(boolean fire){}
+  int starts;
+  void startNavigation(){
+    if(Config.car && !TtsPlayer.enabled)throw new AssertionError("new route started muted");
+    starts++;
+  }
+  final RouteStartGate mRouteStartGate=new RouteStartGate();
+''' + gate + start + '''
+  public static void main(String[] args){
+    Start route=new Start();
+    long old=route.getRouteRevision();
+    route.mRouteStartGate.invalidate();
+    route.startIfRouteRevisionMatches(old);
+    route.built=false; route.start();
+    if(TtsPlayer.requests!=0 || route.starts!=0)throw new AssertionError("stale START");
+    route.built=true; route.start();
+    TtsPlayer.enabled=false; // Operator mutes this route.
+    route.start();
+    if(TtsPlayer.enabled || TtsPlayer.requests!=1 || route.starts!=1)throw new AssertionError("duplicate START");
+    route.planning=true; route.mRouteStartGate.invalidate();
+    route.startIfRouteRevisionMatches(route.getRouteRevision());
+    if(TtsPlayer.requests!=2 || route.starts!=2)throw new AssertionError("accepted disclaimer");
+    Config.car=false; TtsPlayer.enabled=false; route.planning=true; route.start();
+    if(TtsPlayer.enabled || TtsPlayer.requests!=2)throw new AssertionError("non-car preference");
+  }
+}
+'''}, 'Start')
+
     def test_offline_pack_never_holds_the_admission_lock_during_extraction(self):
         source = (SOUND / 'OfflineNavigationVoicePack.java').read_text()
         fields = source[source.index('  private static final String PACK_ASSET_PATH'):source.index('  public enum Mode')]

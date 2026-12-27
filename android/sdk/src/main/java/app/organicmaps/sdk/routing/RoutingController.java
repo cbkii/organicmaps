@@ -10,6 +10,8 @@ import app.organicmaps.sdk.Framework;
 import app.organicmaps.sdk.Router;
 import app.organicmaps.sdk.bookmarks.data.MapObject;
 import app.organicmaps.sdk.location.LocationHelper;
+import app.organicmaps.sdk.sound.TtsPlayer;
+import app.organicmaps.sdk.util.Config;
 import app.organicmaps.sdk.util.concurrency.UiThread;
 import app.organicmaps.sdk.util.log.Logger;
 import java.util.ArrayList;
@@ -560,6 +562,9 @@ public class RoutingController
     // Clear stale elevation preview marker.
     Framework.nativeRouteRemoveElevationActivePoint();
     setState(State.NAVIGATION);
+    // A mute lasts for this drive. Service recreation and rerouting must leave it alone.
+    if (Config.isInCar())
+      TtsPlayer.setEnabled(true);
 
     cancelPlanning(false);
     startNavigation();
