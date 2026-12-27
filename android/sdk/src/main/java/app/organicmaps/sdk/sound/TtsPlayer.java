@@ -748,8 +748,46 @@ public enum TtsPlayer
     }
   }
 
+  // Guarded by mPlaybackLock. The final direction keeps its normal terminal
+  // callbacks without retaining the departed service for a backup.
+  private boolean mFinishingArrival;
+
+  public void finishArrival()
+  {
+    synchronized (mPlaybackLock)
+    {
+      if (mVoiceTest != null)
+        return;
+      mSpeechFailure = null;
+      if (mPendingUtterances.isEmpty() || mFinishingArrival)
+        return;
+      // The route has ended. Bound only this final prompt even when the
+      // engine loses its completion callback and never reports idle.
+      clearPlaybackCheckLocked();
+      mFinishingArrival = true;
+      final int generation = mUtteranceGeneration.get();
+      mPlaybackCheck = () -> cancelArrival(generation);
+      UiThread.runLater(mPlaybackCheck, 10000L);
+    }
+  }
+
+  public void cancelArrival()
+  {
+    cancelArrival(mUtteranceGeneration.get());
+  }
+
+  private void cancelArrival(int generation)
+  {
+    synchronized (mPlaybackLock)
+    {
+      if (generation == mUtteranceGeneration.get() && mFinishingArrival)
+        stop();
+    }
+  }
+
   private void clearPlaybackCheckLocked()
   {
+    mFinishingArrival = false;
     if (mPlaybackCheck != null)
       UiThread.cancelDelayedTasks(mPlaybackCheck);
     mPlaybackCheck = null;

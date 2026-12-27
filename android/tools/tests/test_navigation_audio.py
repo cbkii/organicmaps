@@ -252,6 +252,25 @@ public class Speech {
     p.handleStop(p.mPendingUtterances.get(0),Completion.DONE);
     retired.run();ThreadPool.drain();
     if(p.focus||UiThread.timer!=null||p.mTts.probes!=3)throw new AssertionError("stale check");
+    p.speakSequence(new String[]{"arrived"},()->{throw new AssertionError("old service callback");});
+    p.finishArrival();
+    if(!p.focus||p.mSpeechFailure!=null)throw new AssertionError("interrupted arrival or retained service");
+    p.handleStop(p.mPendingUtterances.get(0),Completion.DONE);
+    if(p.focus||UiThread.timer!=null)throw new AssertionError("arrival retained focus");
+    p.speakSequence(new String[]{"arrived"},null);
+    p.finishArrival();p.cancelArrival();
+    if(p.focus||UiThread.timer!=null)throw new AssertionError("arrival persisted into next route");
+    p.speakSequence(new String[]{"arrived"},null);
+    p.finishArrival();
+    Runnable orphan=UiThread.timer;
+    orphan.run();
+    if(p.focus||UiThread.timer!=null)throw new AssertionError("unresponsive arrival held focus");
+    p.speakSequence(new String[]{"arrived"},null);
+    p.finishArrival();
+    p.speakSequence(new String[]{"new direction"},null);
+    orphan.run();p.cancelArrival();
+    if(!p.focus)throw new AssertionError("new route interrupted");
+    p.stop();
     p.mTts.calls.clear();p.mTts.refuseNext=false;Config.car=false;
     if(!p.speakSequence(words,null)||!p.mTts.calls.equals(List.of("silent0","first1","next1"))
         ||p.mPendingUtterances.size()!=3)throw new AssertionError("non-InCar changed");
@@ -262,6 +281,12 @@ public class Speech {
     def test_offline_cues_share_focus_until_completion_or_loss(self):
         pkg = 'app/organicmaps/sdk/sound/'
         run_probe({
+            'app/organicmaps/sdk/util/concurrency/UiThread.java': '''package app.organicmaps.sdk.util.concurrency;
+              public class UiThread {
+                public static Runnable guard;
+                public static void runLater(Runnable r,long ms){if(guard!=null||ms!=10000)throw new AssertionError();guard=r;}
+                public static void cancelDelayedTasks(Runnable r){if(guard==r)guard=null;}
+              }''',
             pkg+'MediaPlayerWrapper.java': (SOUND/'MediaPlayerWrapper.java').read_text(),
             'androidx/annotation/NonNull.java': 'package androidx.annotation;public @interface NonNull{}',
             'androidx/annotation/Nullable.java': 'package androidx.annotation;public @interface Nullable{}',
@@ -297,7 +322,8 @@ public class Speech {
                 public void setOnCompletionListener(Consumer<MediaPlayer> f){done=f;}
                 public void setOnErrorListener(Error f){error=f;}
                 public void setDataSource(Object...args)throws java.io.IOException{}
-                public void prepareAsync(){}public void release(){}public void reset(){playing=false;}
+                public int closes;
+                public void prepareAsync(){}public void release(){closes++;}public void reset(){playing=false;}
                 public boolean isPlaying(){return playing;}public void stop(){playing=false;}
                 public void start(){if(fail)throw new IllegalStateException();starts++;playing=true;}
               }''',
@@ -359,6 +385,27 @@ public class Speech {
                   check(backups[0]==2&&w.hasActiveCue(99)&&releases==8,"failed first start without backup");
                   w.playback(clips,fallback);w.release();p.error.onError(p,1,1);
                   check(backups[0]==2&&releases==8,"stop/release leaked or double-abandoned focus");
+                  for(int mode=0;mode<5;mode++){
+                    var end=new MediaPlayerWrapper(new android.content.Context());
+                    var player=android.media.MediaPlayer.instance;
+                    end.playback(clips,()->{throw new AssertionError("backup after arrival");});
+                    end.finishArrival();
+                    check(player.closes==0,"arrival closed while preparing");
+                    var guard=app.organicmaps.sdk.util.concurrency.UiThread.guard;
+                    int before=releases;
+                    if(mode==0){
+                      player.ready.accept(player);player.done.accept(player);
+                      check(player.closes==0,"closed during sequence");
+                      player.ready.accept(player);player.done.accept(player);
+                      check(releases==before+1,"leaked arrival focus");
+                    }else if(mode==1)player.error.onError(player,1,1);
+                    else if(mode==2)guard.run();
+                    else if(mode==3)MediaPlayerWrapper.cancelArrival();
+                    else {player.ready.accept(player);loss.run();}
+                    player.ready.accept(player);MediaPlayerWrapper.cancelArrival();guard.run();
+                    check(player.closes==1&&app.organicmaps.sdk.util.concurrency.UiThread.guard==null,
+                          "arrival did not close exactly once");
+                  }
                 }
               }'''
         }, 'app.organicmaps.sdk.sound.Probe')
@@ -707,6 +754,108 @@ public class Settings extends Fragment {
 }
 '''}, 'Settings')
 
+    def test_natural_arrival_keeps_only_accepted_final_audio(self):
+        service = (ROOT / 'libs/routing/src/main/java/app/organicmaps/routing/NavigationService.java').read_text()
+        destroy = service[service.index('  public void onDestroy()'):service.index('  public void onLowMemory()')]
+        guidance = service[service.index('  private void updateGuidance()'):]
+        run_probe({'Arrival.java': '''
+public class Arrival {
+  static boolean sStartRequested;
+  static Object mNotificationBuilder;
+  boolean mPreparedSpeech, mHasPublishedNavigationUpdate, mNaturalArrival, mArrivalSpeech, mArrivalCue;
+  long mLastNotificationUpdateTimeMs;
+  int mLastNotificationTurnResId, stopped;
+  String mLastNotificationStreet;
+  static String TAG = "";
+  static class Logger {static void i(Object... args){}}
+  Arrival sOrganicMaps=this;
+  Arrival getLocationHelper(){return this;}
+  void removeListener(Arrival client){}
+  void stopSelf(){stopped++;}
+  static class RoutingController {
+    static final RoutingController s=new RoutingController();
+    static RoutingController get(){return s;}
+    boolean navigating;
+    boolean isNavigating(){return navigating;}
+    void cancel(){navigating=false;}
+  }
+  enum CarDirection { ReachedYourDestination, Left }
+  static class RoutingInfo { CarDirection carDirection=CarDirection.Left; }
+  static class NavigationNotification {
+    enum Event { MANEUVER, SPEED_CAMERA }
+    enum Stage { ADVANCE, IMMEDIATE }
+    Stage stage=Stage.IMMEDIATE;
+    Stage getStage(){return stage;}
+    Event event=Event.MANEUVER;
+    Event getEvent(){return event;}
+    String[] getTexts(){return new String[]{"arrival"};}
+  }
+  static class Framework {
+    static boolean finished;
+    static NavigationNotification event;
+    static RoutingInfo info=new RoutingInfo();
+    static NavigationNotification nativeGenerateNotifications(boolean option){return event;}
+    static RoutingInfo takeNavigationUpdate(){return info;}
+    static boolean nativeIsRouteFinished(){return finished;}
+  }
+  static class Config {
+    static boolean car=true;
+    static boolean isInCar(){return car;}
+    static class TTS {static boolean getAnnounceStreets(){return false;}}
+  }
+  static class TtsPlayer {
+    static final TtsPlayer INSTANCE=new TtsPlayer();
+    enum State { READY_ON, OFF }
+    static State state;
+    static State getState(){return state;}
+    boolean active;
+    void stop(){active=false;}
+    void cancelNavigationPreparation(){}
+    void finishArrival(){}
+  }
+  static class OfflineNavigationVoicePack {
+    enum GpsSignalEvent { NONE }
+    enum Mode { OFF, VOICE }
+    GpsSignalEvent onLocationUpdated(){return GpsSignalEvent.NONE;}
+    static boolean isCriticalEvent(RoutingInfo r){return false;}
+    static Mode getMode(Arrival app){return Mode.VOICE;}
+    static boolean hasNotifications(String[] n){return n!=null;}
+  }
+  OfflineNavigationVoicePack mGpsSignalState=new OfflineNavigationVoicePack();
+  static class TtsFallbackPolicy {static boolean shouldPlayFallback(TtsPlayer.State s,boolean car){return car;}}
+  boolean accepted=true, cue;
+  boolean playDirection(String[] words,boolean backup){return TtsPlayer.INSTANCE.active=accepted;}
+  boolean playFallback(Object... args){return cue=accepted;}
+  Arrival mPlayer=this;
+  void release(){cue=false;}
+  void finishArrival(){}
+''' + destroy.split('  @Override')[0] + guidance.split('    if (routingInfo == null)')[0] + '''
+  }
+  public static void main(String[] args) {
+    for(boolean speech:new boolean[]{true,false})for(int mode=0;mode<7;mode++) {
+      Arrival a=new Arrival();
+      RoutingController.s.navigating=true;
+      TtsPlayer.state=speech?TtsPlayer.State.READY_ON:TtsPlayer.State.OFF;
+      Framework.event=new NavigationNotification();
+      if(mode==2)Framework.event.event=NavigationNotification.Event.SPEED_CAMERA;
+      if(mode==6)Framework.event.stage=NavigationNotification.Stage.ADVANCE;
+      Framework.info.carDirection=mode==3?CarDirection.ReachedYourDestination:CarDirection.Left;
+      Framework.finished=mode!=1 && mode!=3 && mode!=4;
+      a.accepted=mode!=5;
+      a.updateGuidance();
+      if(mode==3||mode==4){Framework.event=null;Framework.finished=true;a.updateGuidance();}
+      if(mode==1)RoutingController.s.cancel();
+      if(RoutingController.s.navigating || (mode!=1 && a.stopped!=1))throw new AssertionError("held route");
+      a.onDestroy();
+      boolean keep=mode==0||mode==3;
+      if(TtsPlayer.INSTANCE.active!=(keep&&speech)||a.cue!=(keep&&!speech))
+        throw new AssertionError("service teardown speech="+speech+" mode="+mode);
+      TtsPlayer.INSTANCE.stop();
+    }
+  }
+}
+'''}, 'Arrival')
+
     def test_engine_failure_allows_one_current_route_tone_only(self):
         src = (SOUND / 'TtsPlayer.java').read_text()
         completion = src[src.index('  private enum Completion'):src.index('  }', src.index('  private enum Completion')) + 3]
@@ -714,7 +863,7 @@ public class Settings extends Fragment {
         close = src[src.index('  private void failClosedForEngine('):src.index('  private void releaseAudioFocusSafely()')]
         post = src[src.index('  private void postSpeechFailure('):src.index('  private boolean speakSequence(')]
         route = (ROOT / 'libs/routing/src/main/java/app/organicmaps/routing/NavigationService.java').read_text()
-        failure = route[route.index('  private void playDirection('):route.index('  private void onLocationUnavailable()')]
+        failure = route[route.index('  private boolean playDirection('):route.index('  private void onLocationUnavailable()')]
         run_probe({'Cue.java': '''
 import java.util.concurrent.atomic.AtomicInteger;
 public class Cue {

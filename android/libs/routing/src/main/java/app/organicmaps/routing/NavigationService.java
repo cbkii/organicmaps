@@ -35,6 +35,7 @@ import app.organicmaps.sdk.OrganicMaps;
 import app.organicmaps.sdk.location.LocationHelper;
 import app.organicmaps.sdk.location.LocationListener;
 import app.organicmaps.sdk.location.LocationUtils;
+import app.organicmaps.sdk.routing.CarDirection;
 import app.organicmaps.sdk.routing.NavigationNotification;
 import app.organicmaps.sdk.routing.RoutingController;
 import app.organicmaps.sdk.routing.RoutingInfo;
@@ -74,6 +75,9 @@ public class NavigationService extends Service implements LocationListener
   @NonNull
   private MediaPlayerWrapper mPlayer;
   private boolean mPreparedSpeech;
+  private boolean mNaturalArrival;
+  private boolean mArrivalSpeech;
+  private boolean mArrivalCue;
   @NonNull
   private final OfflineNavigationVoicePack.GpsSignalState mGpsSignalState =
       new OfflineNavigationVoicePack.GpsSignalState();
@@ -217,6 +221,9 @@ public class NavigationService extends Service implements LocationListener
     Logger.i(TAG);
     Assert.always(sOrganicMaps != null, "OrganicMaps instance must be set before starting NavigationService");
 
+    // A new route supersedes any tail still owned by the previous audio queue.
+    TtsPlayer.INSTANCE.cancelArrival();
+    MediaPlayerWrapper.cancelArrival();
     mPlayer = new MediaPlayerWrapper(getApplicationContext());
   }
 
@@ -234,11 +241,16 @@ public class NavigationService extends Service implements LocationListener
     mLastNotificationStreet = null;
     sOrganicMaps.getLocationHelper().removeListener(this);
     TtsPlayer.INSTANCE.cancelNavigationPreparation();
-    TtsPlayer.INSTANCE.stop();
-
-    // The notification is cancelled automatically by the system.
-
-    mPlayer.release();
+    // End the route, location listener and notification immediately. Only a
+    // submitted destination prompt may finish on its existing audio owner.
+    if (mNaturalArrival && mArrivalSpeech)
+      TtsPlayer.INSTANCE.finishArrival();
+    else
+      TtsPlayer.INSTANCE.stop();
+    if (mNaturalArrival && mArrivalCue)
+      mPlayer.finishArrival();
+    else
+      mPlayer.release();
   }
 
   @Override
@@ -253,6 +265,7 @@ public class NavigationService extends Service implements LocationListener
     final String action = intent.getAction();
     if (action != null && action.equals(STOP_NAVIGATION))
     {
+      mNaturalArrival = false;
       RoutingController.get().cancel();
       stopSelf();
       return START_NOT_STICKY;
@@ -412,12 +425,14 @@ public class NavigationService extends Service implements LocationListener
     return mPlayer.playback(sTtsFallbackSoundResId);
   }
 
-  private void playDirection(@NonNull String[] texts, boolean backup)
+  private boolean playDirection(@NonNull String[] texts, boolean backup)
   {
     // A previously queued offline cue may still be preparing when live speech becomes available.
-    if (TtsPlayer.INSTANCE.playTurnNotifications(texts, backup ? this::onSpeechFailure : null)
-        && Config.isInCar() && !mPlayer.hasActiveCue(R.raw.speed_cams_beep))
+    if (!TtsPlayer.INSTANCE.playTurnNotifications(texts, backup ? this::onSpeechFailure : null))
+      return false;
+    if (Config.isInCar() && !mPlayer.hasActiveCue(R.raw.speed_cams_beep))
       mPlayer.stop();
+    return true;
   }
 
   private void onVoiceClipFailure(long requestedMs)
@@ -461,7 +476,10 @@ public class NavigationService extends Service implements LocationListener
     if (fallbackMode == OfflineNavigationVoicePack.Mode.OFF)
       return;
     if (playFallback(fallbackMode, null, Framework.nativeGetRouteFollowingInfo(), event))
+    {
+      mArrivalCue = false;
       Logger.d(TAG, "Played GPS-loss fallback; mode=" + fallbackMode + ", state=" + ttsState);
+    }
   }
 
   @Override
@@ -507,6 +525,7 @@ public class NavigationService extends Service implements LocationListener
     final String[] turnNotifications = notification == null ? null : notification.getTexts();
     final RoutingInfo routingInfo = Framework.takeNavigationUpdate();
     final TtsPlayer.State ttsState = TtsPlayer.getState();
+    boolean submittedSpeech = false;
     boolean playedTtsFallback = false;
 
     if (OfflineNavigationVoicePack.hasNotifications(turnNotifications) && ttsState == TtsPlayer.State.READY_ON)
@@ -515,7 +534,7 @@ public class NavigationService extends Service implements LocationListener
         Logger.i(TAG, "Navigation speech requested");
       // Camera warnings already have their own cue below.
       final boolean backup = Config.isInCar() && !OfflineNavigationVoicePack.isCriticalEvent(routingInfo);
-      playDirection(turnNotifications, backup);
+      submittedSpeech = playDirection(turnNotifications, backup);
     }
     else if (TtsFallbackPolicy.shouldPlayFallback(ttsState, Config.isInCar())
              && (notification != null || gpsSignalEvent != OfflineNavigationVoicePack.GpsSignalEvent.NONE
@@ -536,8 +555,21 @@ public class NavigationService extends Service implements LocationListener
     // because calling the native method 'nativeIsRouteFinished'
     // too often can result in poor UI performance.
     // This check should be done after playTurnNotifications() to play the last turn notification.
-    if (Framework.nativeIsRouteFinished())
+    final boolean finished = Framework.nativeIsRouteFinished();
+    if (notification != null || playedTtsFallback)
     {
+      // The immediate destination instruction may be generated on the final fix
+      // or just before it. Never carry over an unrelated turn, GPS or camera cue.
+      final boolean arrival =
+          Config.isInCar() && notification != null && notification.getEvent() == NavigationNotification.Event.MANEUVER
+          && notification.getStage() == NavigationNotification.Stage.IMMEDIATE
+          && (finished || (routingInfo != null && routingInfo.carDirection == CarDirection.ReachedYourDestination));
+      mArrivalSpeech = arrival && submittedSpeech;
+      mArrivalCue = arrival && playedTtsFallback && !OfflineNavigationVoicePack.isCriticalEvent(routingInfo);
+    }
+    if (finished)
+    {
+      mNaturalArrival = true;
       routingController.cancel();
       stopSelf();
       return;
@@ -547,7 +579,10 @@ public class NavigationService extends Service implements LocationListener
       return;
 
     if (!playedTtsFallback && routingInfo.shouldPlayWarningSignal())
+    {
+      mArrivalCue = false;
       mPlayer.playback(R.raw.speed_cams_beep);
+    }
 
     // Don't spend time on updating RemoteView if notifications are not allowed.
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU

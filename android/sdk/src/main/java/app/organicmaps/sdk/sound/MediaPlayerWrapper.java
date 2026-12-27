@@ -7,6 +7,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.RawRes;
 import app.organicmaps.sdk.util.Config;
+import app.organicmaps.sdk.util.concurrency.UiThread;
 import app.organicmaps.sdk.util.log.Logger;
 import java.io.File;
 import java.io.IOException;
@@ -45,8 +46,51 @@ public class MediaPlayerWrapper
     mCueFocus = Config.isInCar() ? new AudioFocusManager(mContext, this::stop) : null;
   }
 
+  // Navigation owns only one cue player. On natural arrival its application
+  // context may outlive the service until the accepted sequence ends. A new
+  // route, loss of focus or a missing platform callback retires that player.
+  @Nullable
+  private static Runnable sCancelArrival;
+  @Nullable
+  private Runnable mReleaseAfterCue;
+
+  public static void cancelArrival()
+  {
+    if (sCancelArrival != null)
+      sCancelArrival.run();
+  }
+
+  public void finishArrival()
+  {
+    mFirstClipFailure = null;
+    if (!mIsPreparing && !mIsInitialized)
+    {
+      release();
+      return;
+    }
+    if (mReleaseAfterCue != null)
+      return;
+    cancelArrival();
+    mReleaseAfterCue = () ->
+    {
+      if (mReleaseAfterCue != null)
+        release();
+    };
+    sCancelArrival = mReleaseAfterCue;
+    // The bundled arrival clip lasts about two seconds. This is a leak guard
+    // for a missing decoder callback, never a delay before service teardown.
+    UiThread.runLater(mReleaseAfterCue, 10000L);
+  }
+
   public void release()
   {
+    if (mReleaseAfterCue != null)
+    {
+      UiThread.cancelDelayedTasks(mReleaseAfterCue);
+      if (sCancelArrival == mReleaseAfterCue)
+        sCancelArrival = null;
+      mReleaseAfterCue = null;
+    }
     stop();
     mPlayer.release();
   }
@@ -294,17 +338,20 @@ public class MediaPlayerWrapper
   {
     clearPlaybackState();
     clearSequence();
-    if (mCueFocus == null || !mHasFocus)
-      return;
-    mHasFocus = false;
-    try
+    if (mCueFocus != null && mHasFocus)
     {
-      mCueFocus.releaseAudioFocus();
+      mHasFocus = false;
+      try
+      {
+        mCueFocus.releaseAudioFocus();
+      }
+      catch (RuntimeException e)
+      {
+        Logger.w(TAG, "Cannot release navigation cue focus", e);
+      }
     }
-    catch (RuntimeException e)
-    {
-      Logger.w(TAG, "Cannot release navigation cue focus", e);
-    }
+    if (mReleaseAfterCue != null)
+      release();
   }
 
   private void clearPlaybackState()
