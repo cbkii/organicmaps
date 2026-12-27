@@ -15,6 +15,21 @@ controls = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(controls)
 
 class MenuContractTests(unittest.TestCase):
+    def test_routing_bar_blocks_gap_taps_and_uses_a_true_ripple_mask(self):
+        res = ROOT / "android/app/src/main/res"
+        android = "{http://schemas.android.com/apk/res/android}"
+        for layout in ("layout", "layout-land"):
+            sheet = ET.parse(res / layout / "routing_bottom_sheet.xml")
+            bar, = [node for node in sheet.iter()
+                    if node.get(android + "id") == "@+id/routing_bottom_buttons"]
+            self.assertEqual("true", bar.get(android + "clickable"))
+            self.assertEqual("false", bar.get(android + "focusable"))
+            self.assertEqual("no", bar.get(android + "importantForAccessibility"))
+        button = ET.parse(res / "drawable/button_accent.xml")
+        mask, = [item for item in button.iter("item")
+                 if item.get(android + "drawable") == "@drawable/ripple_mask"]
+        self.assertEqual("@android:id/mask", mask.get(android + "id"))
+
     def test_production_road_matcher_and_parking_departure_boundaries(self):
         compiler = shutil.which("c++") or shutil.which("g++")
         if not compiler:
