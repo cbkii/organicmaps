@@ -389,10 +389,32 @@ bool HasDecisiveCorridorSeed(AsyncRouter & router, std::vector<CandidateSeed> co
 }
 
 void RefreshDisplayCorridor(AsyncRouter & router, EdgeProj const & accepted, location::GpsInfo const & info,
+                            std::vector<FreeDrivingCorridorProjection> const & observed,
                             std::vector<Edge> & displayCorridor)
 {
+  if (!displayCorridor.empty() && SameDirectedEdge(displayCorridor.front(), accepted.m_edge))
+  {
+    // A long approach can lock before the junction is within display range.
+    // Reuse the provider walk once it reaches the junction. The first turn
+    // remains available even while the matcher holds the incoming road.
+    if (displayCorridor.size() != 1 || observed.size() < 2 ||
+        !SameDirectedEdge(observed.front().m_projection.m_edge, accepted.m_edge))
+      return;
+    for (auto const & item : observed)
+    {
+      auto const & edge = item.m_projection.m_edge;
+      if (item.m_hops != 1 || !edge.HasRealPart() ||
+          (edge.GetFeatureId() == accepted.m_edge.GetFeatureId() && edge.GetSegId() == accepted.m_edge.GetSegId()))
+        continue;
+      AddUniqueEdge(displayCorridor, edge);
+      if (displayCorridor.size() >= free_driving_snap::kMaxDisplayCorridorEdges)
+        break;
+    }
+    return;
+  }
+
   displayCorridor.clear();
-  AddUniqueEdge(displayCorridor, accepted.m_edge);
+  displayCorridor.push_back(accepted.m_edge);
 
   double const speedMps = info.HasSpeed() ? std::max(0.0, info.m_speed) : 0.0;
   double const distanceM = std::clamp(speedMps * 2.5 + 35.0, 60.0, 120.0);
@@ -662,9 +684,9 @@ void RoutingSession::ObserveFreeDrivingLocation(location::GpsInfo const & rawLoc
   }
 
   std::vector<CandidateSeed> seeds;
+  std::vector<FreeDrivingCorridorProjection> corridor;
   if (previous != nullptr)
   {
-    std::vector<FreeDrivingCorridorProjection> corridor;
     m_router->FindFreeDrivingRoadCorridor(
         *previous, rawPoint, free_driving_snap::CorridorSearchDistanceM(policyInfo, roadIntervalSeconds),
         free_driving_snap::kMaxCorridorEdges, free_driving_snap::kMaxCorridorHops, corridor);
@@ -824,30 +846,25 @@ void RoutingSession::ObserveFreeDrivingLocation(location::GpsInfo const & rawLoc
   auto const previousState = m_freeDrivingRoadMatcher.GetState();
   auto const decision = m_freeDrivingRoadMatcher.Update(evidence, m_freeDrivingAreaContext);
 
-  if (decision.m_action == free_driving_snap::MatcherAction::UseBestRoad && best != nullptr)
-  {
-    bool const edgeChanged =
-        !m_freeDrivingProjectionSeeded || !SameDirectedEdge(m_freeDrivingProjection.m_edge, best->m_projection.m_edge);
-    m_freeDrivingProjection = best->m_projection;
-    m_freeDrivingProjectionSeeded = true;
-    m_freeDrivingLastAcceptedRawPoint = rawPoint;
-    m_freeDrivingHasLastAcceptedRawPoint = true;
-    m_freeDrivingLastAcceptedRoadTimestamp = observationTimestamp;
-    if (!IsActive() && (edgeChanged || m_freeDrivingDisplayCorridor.empty()))
-      RefreshDisplayCorridor(*m_router, m_freeDrivingProjection, policyInfo, m_freeDrivingDisplayCorridor);
-  }
+  Candidate const * accepted = nullptr;
+  if (decision.m_action == free_driving_snap::MatcherAction::UseBestRoad)
+    accepted = best;
   else if (decision.m_action == free_driving_snap::MatcherAction::HoldCurrentRoad && previous != nullptr &&
            current != nullptr && IsAcceptable(*current, policyInfo, true))
+    accepted = current;
+
+  if (accepted != nullptr)
   {
-    // Hold road identity at a stationary/ambiguous junction, but still allow forward position
-    // progress on that same directed segment when the current edge remains a plausible explanation.
-    m_freeDrivingProjection = current->m_projection;
+    // A stationary hold preserves directed road identity, not a frozen position.
+    m_freeDrivingProjection = accepted->m_projection;
     m_freeDrivingProjectionSeeded = true;
     m_freeDrivingLastAcceptedRawPoint = rawPoint;
     m_freeDrivingHasLastAcceptedRawPoint = true;
     m_freeDrivingLastAcceptedRoadTimestamp = observationTimestamp;
-    if (!IsActive() && m_freeDrivingDisplayCorridor.empty())
-      RefreshDisplayCorridor(*m_router, m_freeDrivingProjection, policyInfo, m_freeDrivingDisplayCorridor);
+    if (!IsActive())
+      RefreshDisplayCorridor(*m_router, m_freeDrivingProjection, policyInfo, corridor, m_freeDrivingDisplayCorridor);
+    else
+      m_freeDrivingDisplayCorridor.clear();
   }
   else if (decision.m_action == free_driving_snap::MatcherAction::EnterParkingFree ||
            decision.m_action == free_driving_snap::MatcherAction::EnterOffRoadFree)

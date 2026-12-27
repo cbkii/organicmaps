@@ -46,6 +46,63 @@ class NativeOwnersTest(unittest.TestCase):
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(content)
 
+    def test_provider_and_display_across_a_stopped_turn(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.boundaries(root)
+            # The host workflow has no Boost submodule. math.cpp needs only
+            # the exact-width integral types for the ULP comparison.
+            (root / 'boost').mkdir()
+            (root / 'boost/integer.hpp').write_text('''#include <climits>
+#include <cstdint>
+namespace boost {
+template<int> struct int_t;
+template<int> struct uint_t;
+template<> struct int_t<32> {using exact=int32_t;};
+template<> struct int_t<64> {using exact=int64_t;};
+template<> struct uint_t<32> {using exact=uint32_t;};
+template<> struct uint_t<64> {using exact=uint64_t;};
+}
+''')
+            with (root / 'base/assert.hpp').open('a') as out:
+                out.write('#define ASSERT_LESS(x,y,...) assert((x)<(y))\n')
+            for name in ('routing','platform','geometry'):
+                (root / name).mkdir()
+            for name in ('base/logging.hpp','platform/platform.hpp','platform/settings.hpp',
+                         'routing/free_driving_area_context.hpp'):
+                (root / name).touch()
+            (root / 'base/timer.hpp').write_text(
+                '#pragma once\nnamespace base {struct Timer {static double LocalTime(){return 100;}};}\n')
+            (root / 'geometry/mercator.hpp').write_text('''#pragma once
+#include "geometry/point2d.hpp"
+namespace mercator {
+inline double XToLon(double x){return x;}
+inline double YToLat(double y){return y;}
+inline m2::PointD FromLatLon(double lat,double lon){return {lon,lat};}
+inline double DistanceOnEarth(m2::PointD a,m2::PointD b){return std::hypot(a.x-b.x,a.y-b.y);}
+inline int RectByCenterXYAndSizeInMeters(m2::PointD,double){return 0;}
+}
+''')
+            routing = ROOT / 'libs/routing'
+            header = (routing / 'routing_session.hpp').read_text()
+            start = header.index('  void SetFreeDrivingRoadSnapEnabled(')
+            declarations = header[start:header.index('GetCurrentRoadSpeedLimit() const;',start)] + 'GetCurrentRoadSpeedLimit() const;'
+            members = header[header.index('  PositionAccumulator m_freeDrivingPositionAccumulator;'):]
+            members = members[:members.index(';',members.index('m_freeDrivingLastPersistenceTimestamp')) + 1]
+            (root / 'free_driving_members.inc').write_text(declarations+'\n'+members+'\n')
+            (root / 'routing/routing_session.hpp').write_text('#include "free_driving_fixture.hpp"\n')
+            # Use the unmodified spatial query and graph walk, omitting the
+            # unrelated map-file classifiers and conditional speed reader.
+            router = (routing / 'index_router_free_driving.cpp').read_text()
+            graph = router[router.index('#include "geometry/mercator.hpp"'):router.index('free_driving_snap::RoadClass ToRoadClass')]
+            graph += '}\n'+router[router.index('void IndexRouter::FindClosestProjectionsToRoad('):
+                                  router.index('bool IndexRouter::GetFreeDrivingRoadMetadata(')]+'}\n'
+            (root / 'graph.cpp').write_text('#include "routing/routing_session.hpp"\n'+graph)
+            self.build(root, [SUPPORT / 'free_driving_owner.cpp', root / 'graph.cpp',
+                              routing / 'routing_session_free_driving.cpp',routing / 'free_driving_road_matcher.cpp',
+                              routing / 'position_accumulator.cpp', ROOT / 'libs/base/math.cpp'])
+            subprocess.run([str(root/'tests'), 'bounds'],check=True,timeout=10)
+
     def test_extrapolator_stops_at_horizon_and_emits_each_free_driving_fix_once(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

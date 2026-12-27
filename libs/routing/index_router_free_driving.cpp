@@ -17,17 +17,6 @@ namespace routing
 {
 namespace
 {
-bool SamePhysicalSegment(Edge const & lhs, Edge const & rhs)
-{
-  return lhs.GetFeatureId() == rhs.GetFeatureId() && lhs.GetSegId() == rhs.GetSegId();
-}
-
-bool HasPhysicalSegment(std::vector<Edge> const & selected, Edge const & edge)
-{
-  return std::any_of(selected.begin(), selected.end(),
-                     [&edge](Edge const & candidate) { return SamePhysicalSegment(candidate, edge); });
-}
-
 bool HasDirectedEdge(std::vector<Edge> const & selected, Edge const & edge)
 {
   return std::any_of(selected.begin(), selected.end(),
@@ -77,25 +66,16 @@ void IndexRouter::FindClosestProjectionsToRoad(m2::PointD const & point, double 
   auto const rect = mercator::RectByCenterXYAndSizeInMeters(point, radius);
   std::vector<EdgeProjectionT> candidates;
 
-  // NearestEdgeFinder counts directed results, so a normal two-way road consumes two entries.
-  // Ask for enough directed states to fill the effective budget, then cap the returned directed
-  // projections themselves.  The caller may therefore rely on |maxCount| as a hard work bound.
-  size_t const directedLimit = std::min(maxCount * 2 + 2, static_cast<size_t>(std::numeric_limits<uint32_t>::max()));
+  // NearestEdgeFinder counts directed projections. Request only the ordered
+  // prefix the caller will consume, including both directions of a two-way edge.
+  size_t const directedLimit = std::min(maxCount, static_cast<size_t>(std::numeric_limits<uint32_t>::max()));
   m_roadGraph.FindClosestEdges(rect, static_cast<uint32_t>(directedLimit), candidates);
 
-  std::vector<Edge> selectedPhysicalSegments;
-  selectedPhysicalSegments.reserve(maxCount);
   projections.reserve(std::min(candidates.size(), maxCount));
   for (auto const & [edge, projection] : candidates)
   {
     if (projections.size() >= maxCount)
       break;
-    if (!HasPhysicalSegment(selectedPhysicalSegments, edge))
-    {
-      if (selectedPhysicalSegments.size() >= maxCount)
-        continue;
-      selectedPhysicalSegments.push_back(edge);
-    }
     projections.push_back({edge, projection.GetPoint()});
   }
 }
@@ -114,6 +94,8 @@ void IndexRouter::FindFreeDrivingRoadCorridor(EdgeProj const & from, m2::PointD 
   double const currentToEndM = mercator::DistanceOnEarth(current.m_point, current.m_edge.GetEndPoint());
   double const currentProgressM = std::max(0.0, fromToEndM - currentToEndM);
   projections.push_back({current, currentProgressM, 0});
+  if (fromToEndM > maxDistanceM || projections.size() >= maxEdges)
+    return;
 
   struct PendingEdge
   {
