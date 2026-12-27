@@ -12,6 +12,7 @@ struct ControlledRouter : IRouter {
  void SwapAltRouteToActive()override{++swaps;}
  RouterResultCode CalculateRoute(Checkpoints const&,m2::PointD const&,bool,bool,RouterDelegate const&d,RoutesResult&r)override{
   int call;{std::unique_lock lock(guard);call=++calls;cv.notify_all();if(call==2||call==4){released=false;d.OnProgress(25);cv.wait(lock,[&]{return released;});}}
+  if(d.IsCancelled())return RouterResultCode::Cancelled;
   if(call==6)return RouterResultCode::RouteNotFound;
   r.valid=true;if(call==5)throw RootException();return RouterResultCode::NoError;
  }
@@ -25,7 +26,9 @@ struct ControlledRouter : IRouter {
  double GetFreeDrivingRoadSpeedLimit(Edge const&)override{++queries;return 50;}
 };
 int main(){
- AsyncRouter a({});auto router=std::make_unique<ControlledRouter>();auto *r=router.get();a.SetRouter(std::move(router),{});
+ AsyncRouter a({});auto router=std::make_unique<ControlledRouter>();auto *r=router.get();
+ auto finder=std::make_unique<AbsentRegionsFinder>();auto *regions=finder.get();
+ a.SetRouter(std::move(router),std::move(finder));
  std::vector<uint64_t> ready;std::vector<RouterResultCode> codes;int progress=0,removed=0;
  auto request=[&]{a.CalculateRoute({}, {},false,true,[&](auto result,auto code){ready.push_back(result->m_routesId);codes.push_back(code);},{},[&](auto){++removed;},[&](float){++progress;});};
  auto pump=[&](auto done){auto until=std::chrono::steady_clock::now()+3s;do{GetPlatform().Drain();if(done())return;assert(std::chrono::steady_clock::now()<until);std::this_thread::sleep_for(1ms);}while(true);};
@@ -46,5 +49,6 @@ int main(){
  request();r->Wait(5);idle();pump([&]{return codes.size()==3;});assert(codes.back()==RouterResultCode::InternalError&&!a.SwapAltRouteToActive(5));
  request();r->Wait(6);idle();pump([&]{return removed==1;});assert(removed==1&&!a.SwapAltRouteToActive(6));
  request();r->Wait(7);idle();pump([&]{return ready.size()==4;});assert(ready.back()==7&&a.SwapAltRouteToActive(7));
- std::cout<<"PASS complete AsyncRouter owner: worker/supersession/clear/exception/delegate generations/all six graph guards\n";
+ pump([&]{return regions->joined==7;});
+ std::cout<<"PASS complete AsyncRouter owner: region delegate lifetime/worker/supersession/clear/exception/delegate generations/all six graph guards\n";
 }

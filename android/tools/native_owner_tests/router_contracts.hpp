@@ -1,6 +1,7 @@
 #pragma once
 // Domain and GUI boundary doubles; AsyncRouter itself is compiled in full from libs/routing.
 #include <atomic>
+#include <cassert>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
@@ -37,6 +38,8 @@ class RouterDelegate {
  std::atomic<bool> cancelled=false;ProgressCallback progress;
 public:
  static constexpr uint32_t kNoTimeout=0;
+ // A region search borrows this delegate. Keep only a weak lifetime witness.
+ std::shared_ptr<int> const lifetime = std::make_shared<int>();
  void Reset(){cancelled=false;}void Cancel(){cancelled=true;}bool IsCancelled()const{return cancelled;}
  void SetPointCheckCallback(PointCheckCallback const&){}void SetProgressCallback(ProgressCallback const&p){progress=p;}
  void SetTimeout(uint32_t){}void OnProgress(float v)const{if(progress)progress(v);}
@@ -54,10 +57,28 @@ class IRouter {public:
  virtual bool AreRoadEdgesConnected(Edge const&,Edge const&)=0;
  virtual double GetFreeDrivingRoadSpeedLimit(Edge const&)=0;
 };
-class AbsentRegionsFinder {public:
+class AbsentRegionsFinder {
+ std::weak_ptr<int> owner;
+ bool pending=false;
+public:
  using RegionsSetT=std::set<std::string>;
- RouterResultCode GenerateAbsentRegions(Checkpoints const&,RouterDelegate const&){return RouterResultCode::NoError;}
- RegionsSetT GetAbsentRegions(){return {};}
+ std::atomic<int> joined=0;
+ ~AbsentRegionsFinder(){assert(!pending);}
+ RouterResultCode GenerateAbsentRegions(Checkpoints const&,RouterDelegate const& delegate){
+  assert(!pending && "reused a finder without joining its prior region search");
+  pending=true;
+  owner=delegate.lifetime;
+  return RouterResultCode::NoError;
+ }
+ RegionsSetT GetAllRegions(){
+  if(pending){
+   assert(!owner.expired() && "released the route delegate before the region search");
+   pending=false;
+   ++joined;
+  }
+  return {};
+ }
+ RegionsSetT GetAbsentRegions(){return GetAllRegions();}
 };
 }
 class Platform {
