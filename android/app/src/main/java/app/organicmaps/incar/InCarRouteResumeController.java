@@ -13,7 +13,6 @@ import androidx.annotation.NonNull;
 import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.ProcessLifecycleOwner;
 import app.organicmaps.MwmApplication;
-import app.organicmaps.routing.NavigationService;
 import app.organicmaps.sdk.location.LocationListener;
 import app.organicmaps.sdk.routing.RoutingController;
 import app.organicmaps.sdk.util.log.Logger;
@@ -109,10 +108,7 @@ public final class InCarRouteResumeController implements LocationListener
       return;
     Logger.i(TAG, "Discarding route after navigation inactivity");
     if (routing.isNavigating())
-    {
       routing.cancel();
-      NavigationService.stopService(mApplication);
-    }
     routing.deleteSavedRoute();
     prefs.edit().remove(WALL).remove(ELAPSED).remove(BOOT).apply();
     InCarSettingsStore.setWalkingSessionActive(mApplication, false);

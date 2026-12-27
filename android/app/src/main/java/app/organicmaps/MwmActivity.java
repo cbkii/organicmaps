@@ -88,7 +88,6 @@ import app.organicmaps.maplayer.MapButtonsController;
 import app.organicmaps.maplayer.MapButtonsViewModel;
 import app.organicmaps.maplayer.ToggleMapLayerFragment;
 import app.organicmaps.routing.NavigationController;
-import app.organicmaps.routing.NavigationService;
 import app.organicmaps.routing.RoutingErrorDialogFragment;
 import app.organicmaps.routing.RoutingPlanController;
 import app.organicmaps.routing.RoutingPlanFragment;
@@ -1225,6 +1224,7 @@ public class MwmActivity extends BaseMwmFragmentActivity
     RoutingController.get().restore(this);
     if (BuildConfig.IS_IN_CAR)
     {
+      reconcileRouteLayout();
       mInCarFragmentsResumed = true;
       processPendingInCarIntent();
     }
@@ -1732,7 +1732,6 @@ public class MwmActivity extends BaseMwmFragmentActivity
     closeFloatingToolbarsAndPanels();
     ThemeSwitcher.INSTANCE.synchronizeApplicationTheme();
     ThemeSwitcher.INSTANCE.synchronizeMapStyle(this, mMapController.isRenderingActive());
-    NavigationService.stopService(this);
     mMapButtonsViewModel.setSearchOption(null);
     mMapButtonsViewModel.setLayoutMode(MapButtonsController.LayoutMode.regular);
     refreshLightStatusBar();
@@ -1740,6 +1739,24 @@ public class MwmActivity extends BaseMwmFragmentActivity
     // InCar: ending any navigation (including walking last-mile) returns to Vehicle authority.
     if (BuildConfig.IS_IN_CAR)
       InCarSettingsStore.setWalkingSessionActive(this, false);
+  }
+
+  private void reconcileRouteLayout()
+  {
+    if (!mRenderingInitialized || isFinishing() || isDestroyed())
+      return;
+    final RoutingController routing = RoutingController.get();
+    final boolean navigationLayout =
+        mMapButtonsViewModel.getLayoutMode().getValue() == MapButtonsController.LayoutMode.navigation;
+    if (routing.isNavigating() && !navigationLayout)
+      restoreRoutingUI(MapButtonsController.LayoutMode.navigation);
+    else if (!routing.isNavigating() && navigationLayout)
+    {
+      if (routing.isPlanning())
+        onResetToPlanningState();
+      else
+        onNavigationCancelled();
+    }
   }
 
   private void restoreRoutingUI(@NonNull MapButtonsController.LayoutMode layoutMode)
@@ -1771,7 +1788,6 @@ public class MwmActivity extends BaseMwmFragmentActivity
     }
 
     requestPostNotificationsPermission();
-    NavigationService.startForegroundService(this);
     Utils.keepScreenOn(true, getWindow());
   }
 
@@ -1802,10 +1818,10 @@ public class MwmActivity extends BaseMwmFragmentActivity
     closeFloatingToolbarsAndPanels();
     ThemeSwitcher.INSTANCE.synchronizeApplicationTheme();
     ThemeSwitcher.INSTANCE.synchronizeMapStyle(this, mMapController.isRenderingActive());
-    NavigationService.stopService(this);
     mMapButtonsViewModel.setSearchOption(null);
     mMapButtonsViewModel.setLayoutMode(MapButtonsController.LayoutMode.planning);
     refreshLightStatusBar();
+    Utils.keepScreenOn(Config.isKeepScreenOnEnabled(), getWindow());
   }
 
   @Override

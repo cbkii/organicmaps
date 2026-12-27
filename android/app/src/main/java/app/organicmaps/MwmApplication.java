@@ -188,10 +188,16 @@ public class MwmApplication extends Application implements Application.ActivityL
 
     DownloaderNotifier.createNotificationChannel(this);
     initNavigationService();
-    // State transitions also cover notification stops, arrival and routes without a service.
+    // A route can outlive or briefly have no UI host. Only route transitions
+    // stop voice guidance, including notification Stop, planning and arrival.
     RoutingController.get().addNavigationStateListener(navigating -> {
-      if (!navigating)
+      if (navigating)
+        ensureNavigationService();
+      else
+      {
+        NavigationService.stopService(this);
         onNavigationOrRecordingStopped();
+      }
     });
     TrackRecordingService.createNotificationChannel(this);
 
@@ -273,6 +279,8 @@ public class MwmApplication extends Application implements Application.ActivityL
     if (BuildConfig.IS_IN_CAR && activity instanceof MwmActivity mapActivity)
     {
       mInCarRouteResumeController.onForeground();
+      // A genuine return can follow a permission grant or rejected service start.
+      ensureNavigationService();
       InCarVisuals.applyAndObserve(mapActivity);
       InCarQuickDestinationsUi.attach(mapActivity);
       runInCarDrivingViewController("map activity resume", controller -> {
@@ -432,6 +440,12 @@ public class MwmApplication extends Application implements Application.ActivityL
       Logger.i(LOCATION_TAG, "Stopping location in the background");
       getLocationHelper().stop();
     }
+  }
+
+  private void ensureNavigationService()
+  {
+    if (RoutingController.get().isNavigating() && LocationUtils.checkFineLocationPermission(this))
+      NavigationService.startForegroundService(this);
   }
 
   private void initNavigationService()

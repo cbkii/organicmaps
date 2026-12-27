@@ -60,6 +60,9 @@ public class NavigationService extends Service implements LocationListener
   private static final long NOTIFICATION_UPDATE_INTERVAL_MS = 1000;
 
   private static OrganicMaps sOrganicMaps;
+  // The route and car/phone lifecycle callbacks run on the main thread.
+  // Coalesce an accepted start until Stop or service destruction.
+  private static boolean sStartRequested;
   @Nullable
   private static NotificationCompat.Extender sCarNotificationExtender;
   @Nullable
@@ -118,8 +121,17 @@ public class NavigationService extends Service implements LocationListener
   @RequiresPermission(value = ACCESS_FINE_LOCATION)
   public static void startForegroundService(@NonNull Context context)
   {
-    Logger.i(TAG);
-    ContextCompat.startForegroundService(context, new Intent(context, NavigationService.class));
+    if (sStartRequested || !RoutingController.get().isNavigating())
+      return;
+    try
+    {
+      ContextCompat.startForegroundService(context, new Intent(context, NavigationService.class));
+      sStartRequested = true;
+    }
+    catch (IllegalStateException | SecurityException e)
+    {
+      Logger.w(TAG, "Navigation service start refused", e);
+    }
   }
 
   /**
@@ -129,7 +141,9 @@ public class NavigationService extends Service implements LocationListener
    */
   public static void stopService(@NonNull Context context)
   {
-    Logger.i(TAG);
+    if (!sStartRequested)
+      return;
+    sStartRequested = false;
     context.stopService(new Intent(context, NavigationService.class));
   }
 
@@ -211,6 +225,7 @@ public class NavigationService extends Service implements LocationListener
   {
     Logger.i(TAG);
 
+    sStartRequested = false;
     mPreparedSpeech = false;
     mNotificationBuilder = null;
     mHasPublishedNavigationUpdate = false;
@@ -240,6 +255,12 @@ public class NavigationService extends Service implements LocationListener
     {
       RoutingController.get().cancel();
       stopSelf();
+      return START_NOT_STICKY;
+    }
+
+    if (!RoutingController.get().isNavigating())
+    {
+      stopSelf(startId);
       return START_NOT_STICKY;
     }
 
@@ -273,14 +294,15 @@ public class NavigationService extends Service implements LocationListener
           this, NavigationService.NOTIFICATION_ID, getNotificationBuilder(this).build(),
           ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION | ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
     }
-    catch (SecurityException e)
+    catch (IllegalStateException | SecurityException e)
     {
-      // It is unknown why, but on Android 14+ devices starting services fails despite permission checks above.
+      // Platform restrictions can change between the host request and promotion.
       Logger.e(TAG, "Failed to start foreground service, stopping the service", e);
       stopSelf();
       return START_NOT_STICKY;
     }
 
+    sStartRequested = true;
     if (!mPreparedSpeech)
     {
       mPreparedSpeech = true;

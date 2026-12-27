@@ -68,8 +68,9 @@ class Warm extends Base {
 ''' + '\n'.join(rendering) + '''
   static class RoutingController {
     static RoutingController get() { return new RoutingController(); }
-    void restore() {}
+    void restore(Warm owner) {}
   }
+  void reconcileRouteLayout() {}
   boolean mInCarFragmentsResumed;
   final Warm mMapController = this;
   boolean finishing, mIntentConsumed, mRenderingInitialized = true;
