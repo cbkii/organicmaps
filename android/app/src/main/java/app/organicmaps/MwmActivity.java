@@ -756,13 +756,23 @@ public class MwmActivity extends BaseMwmFragmentActivity
   @Override
   protected SystemBarStyle getStatusBarStyle()
   {
+    if (usesHostStatusBar())
+      return SystemBarStyle.dark(Color.TRANSPARENT);
     return SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT);
+  }
+
+  // A freeform InCar task draws below HOME's black bar, even when the map itself is in day mode.
+  // The same task can return to fullscreen without a new intent or Activity.
+  private boolean usesHostStatusBar()
+  {
+    return BuildConfig.IS_IN_CAR && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInMultiWindowMode();
   }
 
   private void refreshLightStatusBar()
   {
-    UiUtils.setLightStatusBar(this, !(ThemeUtils.isDarkTheme(this) || RoutingController.get().isPlanning()
-                                      || ChoosePositionMode.get() != ChoosePositionMode.None));
+    UiUtils.setLightStatusBar(this, !usesHostStatusBar() && !ThemeUtils.isDarkTheme(this)
+                                        && !RoutingController.get().isPlanning()
+                                        && ChoosePositionMode.get() == ChoosePositionMode.None);
   }
 
   private void updateViewsInsets()
@@ -1225,6 +1235,8 @@ public class MwmActivity extends BaseMwmFragmentActivity
   {
     cancelInCarNavigationCountdown();
     super.onMultiWindowModeChanged(inMultiWindowMode, newConfig);
+    if (BuildConfig.IS_IN_CAR && mMapButtonsViewModel != null)
+      refreshLightStatusBar();
   }
 
   private app.organicmaps.incar.InCarNavigationCountdown mInCarNavigationCountdown;
