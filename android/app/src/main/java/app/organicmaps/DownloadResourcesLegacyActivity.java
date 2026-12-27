@@ -15,6 +15,7 @@ import android.app.Dialog;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.location.Location;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.View;
@@ -174,11 +175,6 @@ public class DownloadResourcesLegacyActivity extends BaseMwmFragmentActivity
   protected void onSafeCreate(@Nullable Bundle savedInstanceState)
   {
     super.onSafeCreate(savedInstanceState);
-    UiUtils.setLightStatusBar(this, true);
-    setContentView(R.layout.activity_download_resources);
-    final View view = getWindow().getDecorView().findViewById(android.R.id.content);
-    ViewCompat.setOnApplyWindowInsetsListener(view, PaddingInsetsListener.allSides());
-    initViewsAndListeners();
     mApiRequest = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
       setResult(result.getResultCode(), result.getData());
       finish();
@@ -216,7 +212,7 @@ public class DownloadResourcesLegacyActivity extends BaseMwmFragmentActivity
   protected void onResume()
   {
     super.onResume();
-    if (!isFinishing())
+    if (!isFinishing() && mChbDownloadCountry != null)
       MwmApplication.from(this).getLocationHelper().addListener(mLocationListener);
   }
 
@@ -235,13 +231,27 @@ public class DownloadResourcesLegacyActivity extends BaseMwmFragmentActivity
     mTvMessage.setText(getString(R.string.download_resources, StringUtils.getFileSizeString(this, bytesToDownload)));
   }
 
-  private boolean prepareFilesDownload(boolean showMap)
+  private void initDownloadUi()
   {
+    final boolean windowed = BuildConfig.IS_IN_CAR && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
+                              && isInMultiWindowMode();
+    UiUtils.setLightStatusBar(this, !windowed);
+    setContentView(R.layout.activity_download_resources);
+    final View view = getWindow().getDecorView().findViewById(android.R.id.content);
+    ViewCompat.setOnApplyWindowInsetsListener(view, PaddingInsetsListener.allSides());
+    initViewsAndListeners();
+  }
+
+  private boolean prepareFilesDownload(boolean retry)
+  {
+    // This native call can move files and invalidate a previous request. Check only once.
     final int bytes = nativeGetBytesToDownload();
+    if (!retry && (bytes != 0 || !BuildConfig.IS_IN_CAR || Factory.isStartedForApiResult(getIntent())))
+      initDownloadUi();
     if (bytes == 0)
     {
       mAreResourcesDownloaded = true;
-      if (showMap)
+      if (retry)
         showMap();
 
       return false;

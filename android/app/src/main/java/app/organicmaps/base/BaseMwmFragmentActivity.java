@@ -45,7 +45,7 @@ public abstract class BaseMwmFragmentActivity extends AppCompatActivity
   {
     EdgeToEdge.enable(this, getStatusBarStyle());
     super.onCreate(savedInstanceState);
-    if (!MwmApplication.from(this).getOrganicMaps().arePlatformAndCoreInitialized())
+    if (!MwmApplication.from(this).areMapsReady())
     {
       final Intent intent = Objects.requireNonNull(getIntent());
       prepareIntentForCoreRestart(intent, savedInstanceState);

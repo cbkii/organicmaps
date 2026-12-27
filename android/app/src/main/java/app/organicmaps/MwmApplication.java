@@ -224,7 +224,7 @@ public class MwmApplication extends Application implements Application.ActivityL
     return mMapRegistration.await(onComplete);
   }
 
-  boolean areMapsReady()
+  public boolean areMapsReady()
   {
     return mMapRegistration.isReady();
   }

@@ -13,6 +13,11 @@ class WorldResourceRetryTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which('java') and shutil.which('javac'), 'requires JDK')
     def test_storage_errors_cannot_start_a_download_or_lose_retry(self):
         source = ACTIVITY.read_text()
+        create = source.split('  protected void onSafeCreate(')[1].split('\n  }')[0]
+        self.assertEqual(1, create.count('prepareFilesDownload(false)'))
+        self.assertNotIn('nativeGetBytesToDownload()', create)
+        self.assertNotIn('setContentView(', create)
+        self.assertNotIn('initViewsAndListeners()', create)
         def method(declaration):
             start = source.index('  private ' + declaration)
             return source[start:source.index('\n  }', start) + 4]
@@ -21,12 +26,17 @@ class WorldResourceRetryTest(unittest.TestCase):
             harness.write_text('''
 public class Retry {
   static final int PAUSE=1, TRY_AGAIN=3, ERR_NO_MORE_FILES=-5;
-  int bytes, attempts, errors, launches, action;
+  int bytes, attempts, errors, launches, action, probes, inflations;
+  boolean api;
+  static class BuildConfig { static boolean IS_IN_CAR=true; }
+  static class Factory { static boolean isStartedForApiResult(boolean api) { return api; } }
+  boolean getIntent() { return api; }
+  void initDownloadUi() { inflations++; }
   boolean mAreResourcesDownloaded;
   final Object mResourcesDownloadListener=new Object();
   final Progress mProgress=new Progress();
   static class Progress { void setMax(int max) {} void setProgressCompat(int v, boolean a) {} }
-  int nativeGetBytesToDownload() { return bytes; }
+  int nativeGetBytesToDownload() { probes++; return bytes; }
   int nativeStartNextFileDownload(Object ignored) { attempts++; return -6; }
   void finishFilesDownload(int result) { errors++; }
   void setAction(int value) { action=value; }
@@ -34,6 +44,20 @@ public class Retry {
   void showMap() { if (mAreResourcesDownloaded) launches++; }
 ''' + method('boolean prepareFilesDownload(') + method('void onTryAgainClicked(') + method('void doDownload(') + '''
   public static void main(String[] args) {
+    for (boolean car : new boolean[]{true,false}) for(boolean api : new boolean[]{true,false}) {
+      BuildConfig.IS_IN_CAR=car;
+      for(int bytes : new int[]{0,10,-1}) {
+        Retry r=new Retry();
+        r.api=api;
+        r.bytes=bytes;
+        boolean pending=r.prepareFilesDownload(false);
+        if (!pending) r.showMap();
+        int expected=car && !api && bytes==0 ? 0 : 1;
+        if (r.inflations!=expected || r.probes!=1 || pending!=(bytes>0)
+            || r.launches!=(bytes==0?1:0) || r.errors!=(bytes<0?1:0))
+          throw new AssertionError("startup car="+car+" api="+api+" bytes="+bytes+" inflated="+r.inflations);
+      }
+    }
     for (int result : new int[]{-1, -2, -3}) {
       Retry r=new Retry();
       r.bytes=result;
