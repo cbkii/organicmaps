@@ -13,7 +13,10 @@ public class MapRegistrationTest
   public void destroyedSplashIsNotRetainedAndReplacementStillWaits()
   {
     final MapRegistration registration = new MapRegistration();
-    final Runnable destroyed = () -> { throw new AssertionError("stale owner"); };
+    final Runnable destroyed = () ->
+    {
+      throw new AssertionError("stale owner");
+    };
     assertTrue(registration.await(destroyed));
     final InCarStartupHandoff current = new InCarStartupHandoff();
     current.onResume();

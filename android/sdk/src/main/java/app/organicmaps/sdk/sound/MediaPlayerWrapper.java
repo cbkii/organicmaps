@@ -249,8 +249,7 @@ public class MediaPlayerWrapper
       if (generation == mGeneration)
         onCompletion(player);
     });
-    mPlayer.setOnErrorListener(
-        (player, what, extra) -> generation != mGeneration || onError(player, what, extra));
+    mPlayer.setOnErrorListener((player, what, extra) -> generation != mGeneration || onError(player, what, extra));
   }
 
   private boolean prepareAsync(@NonNull String key)

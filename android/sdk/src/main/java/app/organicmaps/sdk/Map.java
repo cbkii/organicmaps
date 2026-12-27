@@ -337,8 +337,8 @@ public final class Map
       public void onRenderingPresentationChanged(boolean ready, long generation)
       {
         UiThread.runLater(() -> {
-          if (owner == mPresentationOwner && sListenerOwner == mHost && sSurfaceOwner == mHost &&
-              listener == mMapRenderingListener)
+          if (owner == mPresentationOwner && sListenerOwner == mHost && sSurfaceOwner == mHost
+              && listener == mMapRenderingListener)
             listener.onRenderingPresentationChanged(ready, generation);
         });
       }

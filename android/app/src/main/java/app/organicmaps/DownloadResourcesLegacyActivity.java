@@ -233,8 +233,8 @@ public class DownloadResourcesLegacyActivity extends BaseMwmFragmentActivity
 
   private void initDownloadUi()
   {
-    final boolean windowed = BuildConfig.IS_IN_CAR && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
-                              && isInMultiWindowMode();
+    final boolean windowed =
+        BuildConfig.IS_IN_CAR && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInMultiWindowMode();
     UiUtils.setLightStatusBar(this, !windowed);
     setContentView(R.layout.activity_download_resources);
     final View view = getWindow().getDecorView().findViewById(android.R.id.content);

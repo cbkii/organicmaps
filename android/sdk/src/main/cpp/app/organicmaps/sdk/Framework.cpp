@@ -1301,7 +1301,7 @@ JNIEXPORT jint Java_app_organicmaps_sdk_Framework_nativeGetSpeedCamManagerMode(J
 }
 
 JNIEXPORT jobject Java_app_organicmaps_sdk_Framework_nativeReadRouteFollowingInfo(JNIEnv * env, jclass,
-                                                                                 jboolean consumeWarning)
+                                                                                  jboolean consumeWarning)
 {
   RoutingManager & rm = frm()->GetRoutingManager();
   if (!rm.IsRoutingActive())
