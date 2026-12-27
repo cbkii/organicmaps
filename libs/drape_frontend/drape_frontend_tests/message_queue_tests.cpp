@@ -1,6 +1,7 @@
 #include "testing/testing.hpp"
 
 #include "drape_frontend/message_queue.hpp"
+#include "drape_frontend/threads_commutator.hpp"
 
 #include <array>
 #include <chrono>
@@ -54,6 +55,25 @@ void AwaitWaiting(df::MessageQueue & queue)
   if (!waiting)
     queue.CancelWait();
   TEST(waiting, ("consumer did not enter its blocking wait"));
+}
+
+UNIT_TEST(RenderContext_OnlyOneCompletionPerPair)
+{
+  using Pair = df::ThreadsCommutator;
+  Pair first, second;
+  TEST(!first.MarkContextReady(Pair::RenderThread), ());
+  TEST(!first.MarkContextReady(Pair::RenderThread), ());
+  TEST(!second.MarkContextReady(Pair::ResourceUploadThread), ());
+  TEST(first.MarkContextReady(Pair::ResourceUploadThread), ());
+  TEST(second.MarkContextReady(Pair::RenderThread), ());
+  TEST(!first.MarkContextReady(Pair::RenderThread), ());
+  first.MarkContextLost(Pair::RenderThread);
+  TEST(first.MarkContextReady(Pair::RenderThread), ());
+  first.MarkContextLost(Pair::RenderThread);
+  first.MarkContextLost(Pair::ResourceUploadThread);
+  auto upload = std::async(std::launch::async, [&first] { return first.MarkContextReady(Pair::ResourceUploadThread); });
+  bool const draw = first.MarkContextReady(Pair::RenderThread);
+  TEST(draw != upload.get(), ());
 }
 
 UNIT_TEST(MessageQueue_CancelBeforeWait)

@@ -95,7 +95,6 @@ private:
   std::atomic<bool> m_wasContextReset;
 
   OnGraphicsContextInitialized m_onGraphicsContextInitialized;
-  static std::atomic<uint8_t> m_contextCounter;
 
   bool FilterContextDependentMessage(ref_ptr<Message> msg);
   void SetRenderingEnabled(bool const isEnabled);
