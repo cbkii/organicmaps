@@ -79,7 +79,7 @@ void AndroidOGLContext::SetPresentAvailable(bool available)
 
 bool AndroidOGLContext::Validate()
 {
-  if (!m_presentAvailable || !m_surfaceValid)
+  if (IsPresentationSuspended())
     return false;
   return eglGetCurrentDisplay() != EGL_NO_DISPLAY && eglGetCurrentSurface(EGL_DRAW) != EGL_NO_SURFACE &&
          eglGetCurrentContext() != EGL_NO_CONTEXT;
@@ -87,7 +87,7 @@ bool AndroidOGLContext::Validate()
 
 void AndroidOGLContext::Present()
 {
-  if (!m_presentAvailable || !m_surfaceValid)
+  if (IsPresentationSuspended())
     return;
   ASSERT(m_surface != EGL_NO_SURFACE, ());
   // A swap already in flight when the UI resizes/replaces the surface cannot

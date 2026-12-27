@@ -1851,6 +1851,8 @@ void FrontendRenderer::RenderFrame()
   {
     m_frameData.m_forceFullRedrawNextFrame = true;
     m_frameData.m_inactiveFramesCounter = 0;
+    if (IsRenderingEnabled() && m_context->IsPresentationSuspended())
+      WaitForResume();
     return;
   }
 

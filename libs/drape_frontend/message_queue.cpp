@@ -3,6 +3,7 @@
 #include "base/assert.hpp"
 
 #include <algorithm>
+#include <chrono>
 
 namespace df
 {
@@ -135,6 +136,17 @@ bool MessageQueue::IsWaiting() const
 {
   std::lock_guard<std::mutex> lock(m_mutex);
   return m_isWaiting;
+}
+
+void MessageQueue::WaitForResume()
+{
+  std::unique_lock<std::mutex> lock(m_mutex);
+  m_isWaiting = true;
+  // Keep queued work for a valid surface. Bound the wait in case the platform
+  // recovers without a corresponding resume notification.
+  m_condition.wait_for(lock, std::chrono::seconds(1), [this] { return m_cancelPending; });
+  m_isWaiting = false;
+  m_cancelPending = false;
 }
 
 void MessageQueue::CancelWait()

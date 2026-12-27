@@ -76,6 +76,31 @@ UNIT_TEST(RenderContext_OnlyOneCompletionPerPair)
   TEST(draw != upload.get(), ());
 }
 
+UNIT_TEST(MessageQueue_PausedPresentationRetainsWorkUntilResume)
+{
+  df::MessageQueue queue;
+  queue.PushMessage(make_unique_dp<TestMessage>(1, df::Message::Type::Invalidate), df::MessagePriority::Normal);
+  auto result = std::async(std::launch::async, [&queue] { queue.WaitForResume(); });
+  AwaitWaiting(queue);
+  queue.PushMessage(make_unique_dp<TestMessage>(2, df::Message::Type::Invalidate), df::MessagePriority::Normal);
+  TEST(result.wait_for(20ms) == std::future_status::timeout, ());
+  queue.CancelWait();
+  TEST(result.wait_for(500ms) == std::future_status::ready, ());
+  result.get();
+  TEST_EQUAL(PopId(queue), 1, ());
+  TEST_EQUAL(PopId(queue), 2, ());
+
+  // Resume or shutdown can win the race with entering the presentation wait.
+  queue.CancelWait();
+  auto resumed = std::async(std::launch::async, [&queue] { queue.WaitForResume(); });
+  TEST(resumed.wait_for(500ms) == std::future_status::ready, ());
+  resumed.get();
+  auto next = std::async(std::launch::async, [&queue] { return queue.PopMessage(true); });
+  AwaitWaiting(queue);
+  queue.CancelWait();
+  TEST(WaitForResult(queue, next) == nullptr, ());
+}
+
 UNIT_TEST(MessageQueue_CancelBeforeWait)
 {
   df::MessageQueue queue;

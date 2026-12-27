@@ -64,6 +64,7 @@ public:
   virtual void Resize(uint32_t /* w */, uint32_t /* h */) {}
   virtual void SetRenderingEnabled(bool /* enabled */) {}
   virtual void SetPresentAvailable(bool /* available */) {}
+  virtual bool IsPresentationSuspended() const { return false; }
   virtual bool Validate() { return true; }
   virtual void CollectMemory() {}
 

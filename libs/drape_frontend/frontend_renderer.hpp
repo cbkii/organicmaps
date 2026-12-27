@@ -182,6 +182,7 @@ public:
   bool ToggleCameraViewAndRecenter();
   bool IsCameraPerspective() const { return m_userEventStream.GetCurrentScreen().isPerspective(); }
 
+  void WakeForPresentation() { CancelMessageWaiting(); }
   void OnEnterBackground();
 
 protected:

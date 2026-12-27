@@ -22,6 +22,7 @@ public:
   void SetFramebuffer(ref_ptr<dp::BaseFramebuffer> framebuffer) override;
   void SetRenderingEnabled(bool enabled) override;
   void SetPresentAvailable(bool available) override;
+  bool IsPresentationSuspended() const override { return !m_presentAvailable || !m_surfaceValid; }
   bool Validate() override;
 
   void SetSurface(EGLSurface surface);

@@ -408,7 +408,11 @@ void Framework::ResumeSurfaceRendering()
   {
     AndroidOGLContextFactory * factory = m_oglContextFactory->CastFactory<AndroidOGLContextFactory>();
     if (factory->IsValid())
+    {
       factory->SetPresentAvailable(true);
+      if (auto engine = m_work.GetDrapeEngine(); engine != nullptr)
+        engine->WakeForPresentation();
+    }
   }
   LOG(LINFO, ("Resume surface rendering."));
 }

@@ -22,7 +22,9 @@ public:
   // cancellation and consumes it, so a cancelled wait is not guaranteed to be observed as a nullptr.
   drape_ptr<Message> PopMessage(bool waitForMessage);
   void PushMessage(drape_ptr<Message> && message, MessagePriority priority);
-  // Interrupts the current or the next PopMessage(true). A PopMessage(false) leaves it pending.
+  // While the surface is unavailable only a lifecycle wakeup can make progress.
+  void WaitForResume();
+  // Interrupts the current or next blocking wait. A PopMessage(false) leaves it pending.
   void CancelWait();
   // Diagnostic observation under the queue mutex; true only while the consumer is waiting.
   bool IsWaiting() const;
@@ -43,8 +45,7 @@ private:
 
   mutable std::mutex m_mutex;
   std::condition_variable m_condition;
-  // Makes a cancellation observable even if it precedes PopMessage(). Consumed by every
-  // PopMessage(true), including one that returns a queued message without waiting.
+  // Sticky until WaitForResume() or PopMessage(true), even if a message is already queued.
   bool m_cancelPending = false;
   bool m_isWaiting = false;
   using TMessageNode = std::pair<drape_ptr<Message>, MessagePriority>;

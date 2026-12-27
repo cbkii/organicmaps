@@ -20,6 +20,7 @@ protected:
   bool ProcessSingleMessage(bool waitForMessage = true);
 
   void CancelMessageWaiting();
+  void WaitForResume() { m_messageQueue.WaitForResume(); }
 
   void CloseQueue();
 

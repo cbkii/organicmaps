@@ -122,6 +122,7 @@ public:
 
   void Resize(int w, int h);
   void Invalidate();
+  void WakeForPresentation() { m_frontend->WakeForPresentation(); }
 
   void SetVisibleViewport(m2::RectD const & rect) const;
 

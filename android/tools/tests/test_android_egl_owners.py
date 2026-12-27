@@ -49,7 +49,7 @@ namespace dp {class BaseFramebuffer {public:void Bind(){}};
 class GraphicsContext {public:virtual ~GraphicsContext()=default;
 virtual void MakeCurrent(){} virtual void DoneCurrent(){} virtual void Present(){}
 virtual void SetFramebuffer(ref_ptr<BaseFramebuffer>){} virtual void SetRenderingEnabled(bool){}
-virtual void SetPresentAvailable(bool){} virtual bool Validate(){return true;}};
+virtual bool IsPresentationSuspended() const{return false;} virtual void SetPresentAvailable(bool){} virtual bool Validate(){return true;}};
 class OGLContext:public GraphicsContext {};}
 ''',
             'drape/graphics_context_factory.hpp': '''#pragma once
@@ -108,16 +108,21 @@ int main(){
     epoch=generation;if(ready)++presented;else ++invalid;
   });
   assert(invalid==1 && presented==0);
-  auto* draw=f.GetDrawContext();failSwap=true;draw->Present();
+  auto* draw=f.GetDrawContext();
+  assert(!draw->IsPresentationSuspended());
+  draw->SetPresentAvailable(false);draw->Present();
+  assert(draw->IsPresentationSuspended() && !draw->Validate() && swaps==0);
+  draw->SetPresentAvailable(true);assert(!draw->IsPresentationSuspended());
+  failSwap=true;draw->Present();
   assert(swaps==1 && draw->Validate()); // A transient non-surface error retains existing recovery.
   fakeError=EGL_BAD_SURFACE;draw->Present();draw->Present();
-  assert(swaps==2 && !draw->Validate() && presented==0);draw->SetPresentAvailable(true);draw->Present();assert(swaps==2);
+  assert(swaps==2 && draw->IsPresentationSuspended() && !draw->Validate() && presented==0);draw->SetPresentAvailable(true);draw->Present();assert(swaps==2);
   f.ResetSurface();f.ResetSurface();assert(releases==1 && destroys==1);
   failWindow=true;f.SetSurface(&env,(void*)1);assert(!f.IsValid() && releases==2 && terminates==0);
   failWindow=false;failQuery=true;f.SetSurface(&env,(void*)1);
   assert(!f.IsValid() && releases==3 && destroys==2 && terminates==0);
   failQuery=false;failSwap=false;f.SetSurface(&env,(void*)1);assert(f.IsValid());
-  draw->Present();assert(swaps==3 && draw->Validate() && presented==1 && epoch>1);
+  draw->Present();assert(swaps==3 && !draw->IsPresentationSuspended() && draw->Validate() && presented==1 && epoch>1);
   auto beforeResize=epoch;
   auto queryCount=queries;
   f.UpdateSurfaceSize(600,300);assert(epoch>beforeResize && presented==1);
