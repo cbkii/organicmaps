@@ -18,7 +18,9 @@ public:
 
   void MakeCurrent() override;
   void DoneCurrent() override;
+  bool BeginRendering() override;
   void Present() override;
+  void PresentEmpty() override;
   void SetFramebuffer(ref_ptr<dp::BaseFramebuffer> framebuffer) override;
   void SetRenderingEnabled(bool enabled) override;
   void SetPresentAvailable(bool available) override;
@@ -31,6 +33,11 @@ public:
   void ClearCurrent();
 
 private:
+  void Swap(bool scene);
+
+  // Render-thread snapshot, taken before drawing rather than after message processing.
+  uint64_t m_frameGeneration = 0;
+
   // {@ Owned by Context
   EGLContext m_nativeContext;
   // @}

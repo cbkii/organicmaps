@@ -54,6 +54,7 @@ public:
   virtual bool BeginRendering() { return true; }
   virtual void EndRendering() {}
   virtual void Present() = 0;
+  virtual void PresentEmpty() { Present(); }
   virtual void MakeCurrent() = 0;
   virtual void DoneCurrent() {}
   // The value 'nullptr' means default(system) framebuffer.

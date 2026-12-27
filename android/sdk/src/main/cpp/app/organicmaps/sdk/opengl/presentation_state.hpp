@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -40,11 +41,7 @@ public:
     if (notify)
       notify(false, generation);
   }
-  uint64_t BeginFrame()
-  {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    return m_surfaceGeneration;
-  }
+  uint64_t BeginFrame() const { return m_surfaceGeneration.load(); }
   void Presented(bool ready, uint64_t surfaceGeneration)
   {
     Handler notify;
@@ -67,6 +64,6 @@ private:
   Handler m_handler;
   bool m_ready = false;
   uint64_t m_generation = 1;
-  uint64_t m_surfaceGeneration = 1;
+  std::atomic<uint64_t> m_surfaceGeneration{1};
 };
 }  // namespace android

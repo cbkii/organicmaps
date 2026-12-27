@@ -47,7 +47,8 @@ inline bool gl3stubInit(){return true;}
 template<class T>using ref_ptr=T*;
 namespace dp {class BaseFramebuffer {public:void Bind(){}};
 class GraphicsContext {public:virtual ~GraphicsContext()=default;
-virtual void MakeCurrent(){} virtual void DoneCurrent(){} virtual void Present(){}
+virtual void MakeCurrent(){} virtual void DoneCurrent(){} virtual bool BeginRendering(){return true;}
+virtual void Present(){} virtual void PresentEmpty(){Present();}
 virtual void SetFramebuffer(ref_ptr<BaseFramebuffer>){} virtual void SetRenderingEnabled(bool){}
 virtual bool IsPresentationSuspended() const{return false;} virtual void SetPresentAvailable(bool){} virtual bool Validate(){return true;}};
 class OGLContext:public GraphicsContext {};}
@@ -110,30 +111,33 @@ int main(){
   assert(invalid==1 && presented==0);
   auto* draw=f.GetDrawContext();
   assert(!draw->IsPresentationSuspended());
-  draw->SetPresentAvailable(false);draw->Present();
+  draw->SetPresentAvailable(false);assert(!draw->BeginRendering());draw->Present();
   assert(draw->IsPresentationSuspended() && !draw->Validate() && swaps==0);
   draw->SetPresentAvailable(true);assert(!draw->IsPresentationSuspended());
-  failSwap=true;draw->Present();
+  failSwap=true;assert(draw->BeginRendering());draw->Present();
   assert(swaps==1 && draw->Validate()); // A transient non-surface error retains existing recovery.
-  fakeError=EGL_BAD_SURFACE;draw->Present();draw->Present();
+  fakeError=EGL_BAD_SURFACE;assert(draw->BeginRendering());draw->Present();draw->Present();
   assert(swaps==2 && draw->IsPresentationSuspended() && !draw->Validate() && presented==0);draw->SetPresentAvailable(true);draw->Present();assert(swaps==2);
   f.ResetSurface();f.ResetSurface();assert(releases==1 && destroys==1);
   failWindow=true;f.SetSurface(&env,(void*)1);assert(!f.IsValid() && releases==2 && terminates==0);
   failWindow=false;failQuery=true;f.SetSurface(&env,(void*)1);
   assert(!f.IsValid() && releases==3 && destroys==2 && terminates==0);
   failQuery=false;failSwap=false;f.SetSurface(&env,(void*)1);assert(f.IsValid());
-  draw->Present();assert(swaps==3 && !draw->IsPresentationSuspended() && draw->Validate() && presented==1 && epoch>1);
+  assert(draw->BeginRendering());draw->PresentEmpty();assert(swaps==3 && presented==0);
+  assert(draw->BeginRendering());draw->Present();assert(swaps==4 && !draw->IsPresentationSuspended() && draw->Validate() && presented==1 && epoch>1);
   auto beforeResize=epoch;
   auto queryCount=queries;
+  assert(draw->BeginRendering());
   f.UpdateSurfaceSize(600,300);assert(epoch>beforeResize && presented==1);
+  draw->Present();assert(swaps==5 && presented==1); // Geometry changed between draw and swap.
   auto resizeEpoch=epoch;
   f.UpdateSurfaceSize(600,300);assert(epoch==resizeEpoch); // Same geometry is not invalidated repeatedly.
   onSwap=[&]{f.UpdateSurfaceSize(650,350);onSwap=nullptr;};
-  draw->Present();assert(swaps==4 && presented==1); // Old in-flight swap cannot certify the new size.
-  draw->Present();assert(swaps==5 && presented==2 && epoch>resizeEpoch);
+  assert(draw->BeginRendering());draw->Present();assert(swaps==6 && presented==1); // Old in-flight swap cannot certify the new size.
+  assert(draw->BeginRendering());draw->Present();assert(swaps==7 && presented==2 && epoch>resizeEpoch);
   assert(queries==queryCount); // Resize never queries EGL from the UI thread.
   auto readyEpoch=epoch;
-  failSwap=true;fakeError=EGL_BAD_NATIVE_WINDOW;draw->Present();
+  failSwap=true;fakeError=EGL_BAD_NATIVE_WINDOW;assert(draw->BeginRendering());draw->Present();
   assert(!draw->Validate() && invalid>=2 && epoch>readyEpoch);
   int lost=swaps;draw->Present();assert(swaps==lost);
  }

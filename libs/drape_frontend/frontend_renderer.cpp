@@ -1838,7 +1838,7 @@ void FrontendRenderer::RenderEmptyFrame()
   m_context->ApplyFramebuffer("Empty frame");
   m_viewport.Apply(m_context);
   m_context->EndRendering();
-  m_context->Present();
+  m_context->PresentEmpty();
 }
 
 void FrontendRenderer::RenderFrame()
