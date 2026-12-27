@@ -1624,6 +1624,10 @@ IndexRouter::RoutingResultT const * IndexRouter::RoutesCalculator::Calc(Segment 
                                                                         ProgressPtrT const & progress,
                                                                         double progressCoef)
 {
+  // The callers handle a cancelled search like a not found route, and go on with the next one.
+  if (m_delegate.IsCancelled())
+    return nullptr;
+
   auto itCache = m_cache.insert({{beg, end}, {}});
   auto * res = &itCache.first->second;
 
@@ -1633,6 +1637,8 @@ IndexRouter::RoutingResultT const * IndexRouter::RoutesCalculator::Calc(Segment 
   {
     LOG(LDEBUG, ("Calculating sub-route:", beg, end));
     progress->AppendSubProgress({m_starter.GetPoint(beg, true), m_starter.GetPoint(end, true), progressCoef});
+    // The calculation can throw, e.g. MwmDataSource does it when the route build is cancelled.
+    SCOPE_GUARD(dropProgress, [&progress]() { progress->DropLastSubProgress(); });
 
     using JointsStarter = IndexGraphStarterJoints<IndexGraphStarter>;
     JointsStarter jointStarter(m_starter);
@@ -1657,12 +1663,11 @@ IndexRouter::RoutingResultT const * IndexRouter::RoutesCalculator::Calc(Segment 
       res->m_path = ProcessJoints(route.m_path, jointStarter);
       res->m_distance = route.m_distance;
 
+      dropProgress.release();
       progress->PushAndDropLastSubProgress();
     }
     else
     {
-      progress->DropLastSubProgress();
-
       m_cache.erase(itCache.first);
       return nullptr;
     }
@@ -1996,13 +2001,7 @@ bool IndexRouter::AreMwmsNear(IndexGraphStarter const & starter) const
   for (auto const startMwmId : startMwmIds)
   {
     m2::RectD const & rect = m_countryRectFn(m_numMwmIds->GetFile(startMwmId).GetName());
-    bool found = false;
-    ForEachNumMwmInRect(*m_numMwmTree, rect, [&finishMwmIds, &found](NumMwmId id)
-    {
-      if (!found && finishMwmIds.count(id) > 0)
-        found = true;
-    });
-    if (found)
+    if (ForAnyNumMwmInRect(*m_numMwmTree, rect, [&finishMwmIds](NumMwmId id) { return finishMwmIds.contains(id); }))
       return true;
   }
 

@@ -192,6 +192,23 @@ inline Platform & GetPlatform() { static Platform platform; return platform; }
                 path.write_text(text)
             self.build(root, [SUPPORT / 'async_router_owner.cpp', ROOT / 'libs/routing/async_router.cpp'])
 
+    def test_cross_map_search_balance_and_short_circuit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.boundaries(root)
+            for stub in ('routing_common/num_mwm_id', 'geometry/mercator', 'geometry/tree4d', 'coding/point_coding'):
+                path = root / (stub + '.hpp')
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            router = (ROOT / 'libs/routing/index_router.cpp').read_text()
+            methods = []
+            for prefix in ('IndexRouter::RoutingResultT const * IndexRouter::RoutesCalculator::Calc(',
+                           'bool IndexRouter::AreMwmsNear('):
+                begin = router.index(prefix)
+                methods.append(router[begin:router.index('\n}', begin) + 2])
+            (root / 'search.inc').write_text('\n'.join(methods))
+            self.build(root, [SUPPORT / 'routing_search.cpp'])
+
     def test_overlay_stats_do_not_wake_an_unused_renderer(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
