@@ -191,7 +191,8 @@ public class Speech {
     Completion terminal;
     Runnable during;
     int probes;
-    boolean isSpeaking(){probes++;return busy;}
+    boolean disconnected;
+    boolean isSpeaking(){probes++;if(disconnected)throw new IllegalStateException();return busy;}
     int speak(String text,int mode,Object params,String id){
       if(!id.matches("[0-9]+:[0-9]+"))throw new AssertionError("prompt leaked in id");
       if(reject){handleStop(id,terminal==null?Completion.ERROR:terminal);return -1;}
@@ -303,6 +304,12 @@ public class Speech {
     p.handleStop(p.mPendingUtterances.get(0),Completion.DONE);
     retired.run();ThreadPool.drain();
     if(p.focus||UiThread.timer!=null||p.mTts.probes!=3)throw new AssertionError("stale check");
+    p.mTts.disconnected=true;
+    p.speakSequence(new String[]{"lost"},()->{throw new AssertionError("late tone");});
+    UiThread.timer.run();ThreadPool.drain();UiThread.flush();
+    if(p.focus||UiThread.timer!=null||!p.mPendingUtterances.isEmpty())
+      throw new AssertionError("broken speech connection retained focus");
+    p.mTts.disconnected=false;
     p.speakSequence(new String[]{"arrived"},()->{throw new AssertionError("old service callback");});
     p.finishArrival();
     if(!p.focus||p.mSpeechFailure!=null)throw new AssertionError("interrupted arrival or retained service");
@@ -809,6 +816,7 @@ public class Settings extends Fragment {
         service = (ROOT / 'libs/routing/src/main/java/app/organicmaps/routing/NavigationService.java').read_text()
         destroy = service[service.index('  public void onDestroy()'):service.index('  public void onLowMemory()')]
         guidance = service[service.index('  private void updateGuidance()'):]
+        restart = service.split('    sStartRequested = true;\n    if (mNaturalArrival)', 1)[1].split('    if (!mPreparedSpeech)', 1)[0]
         run_probe({'Arrival.java': '''
 public class Arrival {
   static boolean sStartRequested;
@@ -879,7 +887,9 @@ public class Arrival {
   boolean playFallback(Object... args){return cue=accepted;}
   Arrival mPlayer=this;
   void release(){cue=false;}
+  void stop(){cue=false;}
   void finishArrival(){}
+  void restart(){if(mNaturalArrival)''' + restart + '''}
 ''' + destroy.split('  @Override')[0] + guidance.split('    if (routingInfo == null)')[0] + '''
   }
   public static void main(String[] args) {
@@ -901,6 +911,15 @@ public class Arrival {
       boolean keep=mode==0||mode==3;
       if(TtsPlayer.INSTANCE.active!=(keep&&speech)||a.cue!=(keep&&!speech))
         throw new AssertionError("service teardown speech="+speech+" mode="+mode);
+      TtsPlayer.INSTANCE.stop();
+      Arrival reused=new Arrival();
+      reused.mNaturalArrival=true;reused.mArrivalSpeech=speech;reused.mArrivalCue=!speech;
+      reused.cue=!speech;TtsPlayer.INSTANCE.active=speech;
+      reused.restart();
+      if(reused.mNaturalArrival||reused.mArrivalSpeech||reused.mArrivalCue||reused.cue||TtsPlayer.INSTANCE.active)
+        throw new AssertionError("arrival state crossed route boundary");
+      TtsPlayer.INSTANCE.active=true;reused.restart();
+      if(!TtsPlayer.INSTANCE.active)throw new AssertionError("duplicate start interrupted active route");
       TtsPlayer.INSTANCE.stop();
     }
   }

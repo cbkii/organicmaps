@@ -316,6 +316,15 @@ public class NavigationService extends Service implements LocationListener
     }
 
     sStartRequested = true;
+    if (mNaturalArrival)
+    {
+      // A following route can start before Android delivers the previous onDestroy.
+      if (mArrivalSpeech)
+        TtsPlayer.INSTANCE.stop();
+      if (mArrivalCue)
+        mPlayer.stop();
+      mNaturalArrival = mArrivalSpeech = mArrivalCue = false;
+    }
     if (!mPreparedSpeech)
     {
       mPreparedSpeech = true;

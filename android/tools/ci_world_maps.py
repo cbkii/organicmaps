@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from zipfile import ZipFile, ZIP_STORED
 
 PACKAGE = 'app.organicmaps.incar.profileable'
@@ -92,6 +93,28 @@ def check_route(proof, task, pid):
 
 
 def check(proof, phase, pid=None):
+    # Retry only observations during asynchronous AVD layout and map handoff.
+    # Never repeat a launch, resize or route request.
+    verify_frame = phase in ('prepared', 'compact', 'full')
+    for attempt in range(4 if verify_frame else 1):
+        try:
+            task = snapshot(proof, phase, pid)
+            if verify_frame:
+                result = subprocess.run(['java', '-Djava.awt.headless=true',
+                                         str(Path(__file__).with_name('CheckWorldFrame.java')),
+                                         str(proof / f'{phase}.png')], timeout=15)
+                if result.returncode == 2:
+                    raise ValueError(f'{phase}: World land and water not visible')
+                result.check_returncode()
+            print(f'{phase}: MwmActivity resumed in task {task}')
+            return
+        except ValueError:
+            if not verify_frame or attempt == 3:
+                raise
+            time.sleep(0.5)
+
+
+def snapshot(proof, phase, pid):
     dump = adb('shell', 'dumpsys', 'activity', 'activities').decode()
     (proof / f'{phase}-activities.txt').write_text(dump)
     task = task_id(dump)
@@ -104,7 +127,7 @@ def check(proof, phase, pid=None):
     if not png.startswith(b'\x89PNG\r\n\x1a\n') or not png.endswith(b'IEND\xaeB\x60\x82'):
         raise ValueError('Incomplete emulator screenshot')
     (proof / f'{phase}.png').write_bytes(png)
-    print(f'{phase}: MwmActivity resumed in task {task}')
+    return task
 
 
 if __name__ == '__main__':

@@ -816,8 +816,9 @@ public enum TtsPlayer
     }
     catch (RuntimeException e)
     {
+      // A disconnected engine may never deliver a terminal callback. Relinquish only
+      // this generation's focus, without stopping speech or issuing a late cue.
       Logger.w(TAG, "Cannot check navigation speech activity", e);
-      return;
     }
     UiThread.runLater(() -> releaseIdleSpeech(generation));
   }

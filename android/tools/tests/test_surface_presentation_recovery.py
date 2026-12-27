@@ -51,8 +51,8 @@ public void requestLayout(){}public boolean isAttachedToWindow(){return true;}
             'androidx/fragment/app/FragmentActivity.java': '''package androidx.fragment.app;
 public class FragmentActivity {
 public int lookups,taskReads;
-public android.view.View content=new android.view.View();public app.organicmaps.sdk.MapView map=new app.organicmaps.sdk.MapView();public androidx.lifecycle.Lifecycle life=new androidx.lifecycle.Lifecycle();public boolean destroyed;
-@SuppressWarnings("unchecked") public <T extends android.view.View>T findViewById(int id){lookups++;return (T)(id==app.organicmaps.R.id.map?map:content);}
+public android.view.View content=new android.view.View(),container=new android.view.View();public app.organicmaps.sdk.MapView map=new app.organicmaps.sdk.MapView();public androidx.lifecycle.Lifecycle life=new androidx.lifecycle.Lifecycle();public boolean destroyed;
+@SuppressWarnings("unchecked") public <T extends android.view.View>T findViewById(int id){lookups++;return (T)(id==app.organicmaps.R.id.map?map:id==app.organicmaps.R.id.map_container?container:content);}
 public boolean isFinishing(){return false;}public boolean isDestroyed(){return destroyed;}public int getTaskId(){taskReads++;return 42;}
 public androidx.lifecycle.Lifecycle getLifecycle(){return life;}public android.content.res.Resources getResources(){return new android.content.res.Resources();}
 public android.content.Intent getIntent(){return null;}public boolean isInMultiWindowMode(){return false;}public boolean isInPictureInPictureMode(){return false;}
@@ -135,11 +135,11 @@ InCarWindowGeometryCoordinator.release(a);
 // A full-size decor can coexist with a stale client or native surface. Only inspect bound views.
 a=start(false);View.drain(300);
 a.content.root=new View();a.content.root.width=1280;a.content.root.height=720;
-a.content.width=1227;a.content.height=720;a.map.width=1131;a.map.height=561;
+a.container.width=1144;a.container.height=612;a.content.width=1227;a.content.height=720;a.map.width=1131;a.map.height=561;
 a.map.sw=1100;a.map.sh=550;
 int readBefore=InCarCompactStartupProvider.changes;
 String snapshot=readGeometry(a);
-if(!snapshot.equals("InCarGeometry task=42 epoch=1 decor=1280x720 content=1227x720 container=1227x720 expected=800x480 map=1131x561 surface=1100x550 applied=800x480 valid=1"))
+if(!snapshot.equals("InCarGeometry task=42 epoch=1 decor=1280x720 content=1227x720 container=1144x612 expected=800x480 map=1131x561 surface=1100x550 applied=800x480 valid=1"))
   throw new AssertionError("geometry: "+snapshot);
 check(View.queued()==0&&a.map.reapply==0&&a.map.reattach==0&&readBefore==InCarCompactStartupProvider.changes);
 a.map.surface.valid=false;check(readGeometry(a).endsWith("valid=0"));

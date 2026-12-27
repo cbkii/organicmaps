@@ -22,7 +22,7 @@ public:
   // cancellation and consumes it, so a cancelled wait is not guaranteed to be observed as a nullptr.
   drape_ptr<Message> PopMessage(bool waitForMessage);
   void PushMessage(drape_ptr<Message> && message, MessagePriority priority);
-  // While the surface is unavailable only a lifecycle wakeup can make progress.
+  // Wait for a lifecycle wakeup or the one-second timeout while the surface is unavailable.
   void WaitForResume();
   // Interrupts the current or next blocking wait. A PopMessage(false) leaves it pending.
   void CancelWait();

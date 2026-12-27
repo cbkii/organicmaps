@@ -98,17 +98,24 @@ int main()
     CancelDouble,
     CancelHold,
     CancelSingle,
+    CancelWaiting,
     FinishTwo,
     FinishDouble,
     InternalCamera
   };
-  for (auto mode : {CancelTwo, CancelDouble, CancelHold, CancelSingle, FinishTwo, FinishDouble, InternalCamera})
+  for (auto mode :
+       {CancelTwo, CancelDouble, CancelHold, CancelSingle, CancelWaiting, FinishTwo, FinishDouble, InternalCamera})
   {
     UserEventStream s{};
     s.m_state = s.STATE_EMPTY;
     s.ProcessTouch({E::TOUCH_DOWN, one});
     if (mode == CancelTwo || mode == FinishTwo)
       s.ProcessTouch({E::TOUCH_DOWN, two});
+    else if (mode == CancelWaiting)
+    {
+      s.ProcessTouch({E::TOUCH_UP, one});
+      assert(s.m_state == s.STATE_WAIT_DOUBLE_TAP);
+    }
     else if (mode != CancelSingle)
     {
       s.ProcessTouch({E::TOUCH_UP, one});

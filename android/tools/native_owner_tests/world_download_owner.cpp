@@ -60,7 +60,8 @@ struct Platform
     STORAGE_DISCONNECTED,
     NOT_ENOUGH_SPACE
   };
-  Status GetWritableStorageStatus(uint64_t) const { return OK; }
+  Status status = OK;
+  Status GetWritableStorageStatus(uint64_t) const { return status; }
 };
 Platform & GetPlatform()
 {
@@ -157,6 +158,12 @@ int main()
       fn();
   };
 
+  GetPlatform().status = Platform::STORAGE_DISCONNECTED;
+  assert(discover(nullptr, nullptr) == ERR_STORAGE_DISCONNECTED);
+  GetPlatform().status = Platform::NOT_ENOUGH_SPACE;
+  assert(discover(nullptr, nullptr) == ERR_NOT_ENOUGH_FREE_SPACE);
+  assert(!g_currentRequest && requests == 0 && waiters.empty());
+  GetPlatform().status = Platform::OK;
   assert(discover(nullptr, nullptr) == 10);
   start(nullptr, nullptr, 1);
   missing = 0;  // The new Activity finds that the resources are already available.

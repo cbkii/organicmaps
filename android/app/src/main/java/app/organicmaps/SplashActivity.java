@@ -78,12 +78,6 @@ public class SplashActivity extends AppCompatActivity
       finish();
     });
     mShareLauncher = SharingUtils.RegisterLauncher(this);
-
-    if (MwmApplication.from(this).getDisplayManager().isCarDisplayUsed())
-    {
-      startActivity(new Intent(this, MapPlaceholderActivity.class));
-      finish();
-    }
   }
 
   @Override
@@ -205,6 +199,15 @@ public class SplashActivity extends AppCompatActivity
         return;
       }
       Logger.i(TAG, "InCar startup handoff dispatch task=" + getTaskId());
+    }
+
+    // The placeholder has the same map-registration gate as other map Activities.
+    // Redirecting before the handoff would send it straight back to Splash.
+    if (MwmApplication.from(this).getDisplayManager().isCarDisplayUsed())
+    {
+      startActivity(new Intent(this, MapPlaceholderActivity.class));
+      finish();
+      return;
     }
 
     // Re-use original intent with the known safe subset of flags to retain security permissions.

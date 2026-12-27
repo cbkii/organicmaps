@@ -144,13 +144,27 @@ struct HttpClient
   };
   static inline int requests = 0;
   explicit HttpClient(std::string const &) {}
-  void SetRange(int64_t, int64_t) {}
-  void SetReceivedFileSegment(Segment const &) {}
+  int64_t first = -1, last = -1;
+  Segment segment{};
+  void SetRange(int64_t start, int64_t end)
+  {
+    first = start;
+    last = end;
+  }
+  void SetReceivedFileSegment(Segment const & target) { segment = target; }
   void LoadHeaders(bool) {}
   RequestHandle RunHttpRequestAsync(auto done)
   {
     ++requests;
-    pending.push_back([done] { done(Result{true, 206}); });
+    assert(segment.path == "map.downloading" && segment.total == 8 && segment.length == 4);
+    assert(first == segment.start && last == first + 3 && (first == 0 || first == 4));
+    pending.push_back([done, target = segment]
+    {
+      auto & bytes = files[target.path];
+      bytes.resize(target.total);
+      bytes.replace(target.start, target.length, "abcdefgh" + target.start, target.length);
+      done(Result{true, 206});
+    });
     return {};
   }
 };
@@ -238,6 +252,8 @@ void Transfer(bool cancelFromProgress)
   Drain();
   assert(HttpClient::requests == (cancelFromProgress ? 1 : 2));
   assert(progress == HttpClient::requests && completed == (cancelFromProgress ? 0 : 1));
+  if (!cancelFromProgress)
+    assert(files.at("map") == "abcdefgh");
 }
 
 int main()

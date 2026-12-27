@@ -125,7 +125,7 @@ struct IndexRouter
   bool HasRouter() const { return true; }
   bool AreRoadEdgesConnected(Edge const & from, Edge const & to) const { return from.b == to.a; }
   bool GetFreeDrivingRoadMetadata(Edge const &, free_driving_snap::RoadMetadata &) const { return false; }
-  double GetFreeDrivingRoadSpeedLimit(Edge const &) { return 10; }
+  double GetFreeDrivingRoadSpeedLimit(Edge const &) { return -1.0; }
   void FindClosestProjectionsToRoad(m2::PointD const &, double, size_t, std::vector<EdgeProj> &);
   void FindFreeDrivingRoadCorridor(EdgeProj const &, m2::PointD const &, double, size_t, size_t,
                                    std::vector<FreeDrivingCorridorProjection> &) const;

@@ -21,6 +21,8 @@ class NavigationWarningTest(unittest.TestCase):
             self.assertIn('nativeReadRouteFollowingInfo(' + consume + ')', body)
         service = SERVICE.read_text()
         self.assertEqual(1, service.count('Framework.takeNavigationUpdate()'))
+        guidance = service.split('void updateGuidance()', 1)[1].split('\n  }', 1)[0]
+        self.assertIn('Framework.takeNavigationUpdate()', guidance)
         self.assertIn('Framework.nativeGetRouteFollowingInfo()', service.split('void onLocationUnavailable()')[1]
                       .split('void onLocationUpdateTimeout()')[0])
 
@@ -46,7 +48,7 @@ struct SpeedCameraManager {
   bool m_speedLimitExceeded = true, m_hasEnteredTheZone = false;
   int m_beepSignalCounter = 0, m_voiceSignalCounter = 0;
   bool Enable() const { return enabled; }
-  bool BeepSignalAvailable() const { return m_makeBeepSignal && m_beepSignalCounter < 2; }
+  bool BeepSignalAvailable() const { return m_makeBeepSignal && m_beepSignalCounter < 1; }
   SpeedCameraManager & GetSpeedCamManager() { return *this; }
   bool ShouldPlayBeepSignal();
   void ResetNotifications();
@@ -59,6 +61,8 @@ int main() {
   assert(!read(false) && !read(false));
   assert(read(true) && !read(true) && !read(false));
   assert(rm.m_beepSignalCounter == 1);
+  rm.m_makeBeepSignal = true;
+  assert(!read(true) && rm.m_beepSignalCounter == 1);
   rm.m_makeBeepSignal = true;
   rm.expire();
   assert(!read(true) && !rm.m_makeVoiceSignal && !rm.m_speedLimitExceeded);

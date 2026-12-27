@@ -13,6 +13,9 @@ SDK = ROOT / 'android/sdk/src/main/java/app/organicmaps/sdk'
 class WarmIntentTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which('java') and shutil.which('javac'), 'requires JDK')
     def test_route_waits_for_surface_and_foreground_in_either_order(self):
+        version = subprocess.run(['javac', '-version'], capture_output=True, text=True, timeout=10)
+        if version.returncode or not version.stdout.startswith('javac ') or int(version.stdout.split()[1].split('.')[0]) < 17:
+            self.skipTest('requires Java 17')
         activity = ACTIVITY.read_text()
         sdk_map = (SDK / 'Map.java').read_text()
         controller = (SDK / 'MapController.java').read_text()

@@ -15,6 +15,22 @@ def record(activity='MwmActivity', task=19):
 
 
 class PreparedMapSmokeTest(unittest.TestCase):
+    def test_resize_waits_for_rendered_world_and_refuses_persistent_blank(self):
+        from subprocess import CompletedProcess
+        blank = CompletedProcess([], 2)
+        good = CompletedProcess([], 0)
+        with TemporaryDirectory() as tmp, patch.object(worlds.time, 'sleep'), \
+                patch.object(worlds, 'snapshot') as snapshot, patch.object(worlds.subprocess, 'run') as run:
+            snapshot.side_effect = [ValueError('transition'), '19', '19']
+            run.side_effect = [blank, good]
+            worlds.check(Path(tmp), 'compact')
+            self.assertEqual(3, snapshot.call_count)
+            snapshot.side_effect = None
+            run.side_effect = [blank] * 4
+            with self.assertRaisesRegex(ValueError, 'not visible'):
+                worlds.check(Path(tmp), 'prepared')
+            self.assertEqual(7, snapshot.call_count)
+
     def test_unique_resumed_map(self):
         self.assertEqual('19', worlds.task_id(f'  mResumedActivity: {record()}\nResumedActivity:{record()}'))
         self.assertEqual('19', worlds.task_id(f'topResumedActivity={record()}'))
