@@ -804,7 +804,17 @@ bool UserEventStream::ProcessTouch(TouchEvent const & touch)
   {
   case TouchEvent::TOUCH_DOWN: isMapTouch = TouchDown(touchEvent.GetTouches()); break;
   case TouchEvent::TOUCH_MOVE: isMapTouch = TouchMove(touchEvent.GetTouches()); break;
-  case TouchEvent::TOUCH_CANCEL: isMapTouch = TouchCancel(touchEvent.GetTouches()); break;
+  case TouchEvent::TOUCH_CANCEL:
+    // A platform cancellation ends the entire gesture. Internal camera updates also call
+    // TouchCancel but can still receive the matching up event, so keep their policy separate.
+    isMapTouch = TouchCancel(touchEvent.GetTouches());
+    if (m_state == STATE_TAP_TWO_FINGERS)
+      m_state = STATE_EMPTY;  // EndTwoFingersTap would trigger a zoom.
+    else if (m_state == STATE_WAIT_DOUBLE_TAP || m_state == STATE_WAIT_DOUBLE_TAP_HOLD)
+      CancelTapDetector();
+    else if (m_state == STATE_DOUBLE_TAP_HOLD)
+      EndDoubleTapAndHold(touchEvent.GetFirstTouch());
+    break;
   case TouchEvent::TOUCH_UP: isMapTouch = TouchUp(touchEvent.GetTouches()); break;
   default: ASSERT(false, ()); break;
   }

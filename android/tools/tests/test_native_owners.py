@@ -142,6 +142,27 @@ inline Platform & GetPlatform() { static Platform platform; return platform; }
             self.build(root, [SUPPORT / 'extrapolator_owner.cpp', ROOT / 'libs/map/extrapolation/extrapolator.cpp',
                               ROOT / 'libs/geometry/distance_on_sphere.cpp'], ['-O2', '-ffast-math'])
 
+    def test_interrupted_touches_release_the_next_single_tap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stream = ROOT / 'libs/drape_frontend/user_event_stream'
+            header = stream.with_suffix('.hpp').read_text()
+            source = stream.with_suffix('.cpp').read_text()
+            begin = header.index('enum ERecognitionState')
+            (root / 'states.inc').write_text(header[begin:header.index('} m_state;', begin) + len('} m_state;')])
+
+            def method(name):
+                offset = source.index('UserEventStream::' + name + '(')
+                return source[source.rindex('\n', 0, offset):source.index('\n}', offset) + 2].replace(
+                    'UserEventStream::', '')
+
+            methods = ('ProcessTouch', 'TouchDown', 'TouchUp', 'TouchCancel', 'UpdateTouches',
+                       'BeginTwoFingersTap', 'EndTwoFingersTap', 'BeginTapDetector', 'EndTapDetector',
+                       'DetectDoubleTap', 'PerformDoubleTap', 'CancelTapDetector', 'DetectShortTap',
+                       'StartDoubleTapAndHold', 'EndDoubleTapAndHold')
+            (root / 'gestures.inc').write_text('\n'.join(map(method, methods)))
+            self.build(root, [SUPPORT / 'touch_cancel.cpp'])
+
     def test_download_terminal_and_owner_cancellation(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
