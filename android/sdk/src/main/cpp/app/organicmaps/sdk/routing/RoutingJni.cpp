@@ -215,7 +215,7 @@ routing::RoutingOptions::Road ToRoutingOptionsRoad(jint option)
 }
 }  // namespace
 
-jobject CreateRoutingInfo(JNIEnv * env, routing::FollowingInfo const & info, RoutingManager & rm)
+jobject CreateRoutingInfo(JNIEnv * env, routing::FollowingInfo const & info, RoutingManager & rm, bool consumeWarning)
 {
   using namespace jni;
 
@@ -262,7 +262,7 @@ jobject CreateRoutingInfo(JNIEnv * env, routing::FollowingInfo const & info, Rou
     CreateLanesInfo(env, info.m_lanes),
     info.m_speedLimitMps,
     static_cast<jboolean>(rm.IsSpeedCamLimitExceeded()),
-    static_cast<jboolean>(rm.GetSpeedCamManager().ShouldPlayBeepSignal())
+    static_cast<jboolean>(consumeWarning && rm.GetSpeedCamManager().ShouldPlayBeepSignal())
   );
   // clang-format on
   ASSERT(result, (DescribeException()));

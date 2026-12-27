@@ -105,6 +105,9 @@ def verify_sources() -> None:
         fail("RoadSpeedLimitInfo and its JNI constructor must survive shrinking")
     if not has_current_road_constructor(road_info):
         fail("RoadSpeedLimitInfo constructor drifted from (DJJ)V")
+    if ("native RoutingInfo nativeReadRouteFollowingInfo(boolean consumeWarning);" not in framework_java or
+            '{"nativeReadRouteFollowingInfo", "(Z)Lapp/organicmaps/sdk/routing/RoutingInfo;"' not in framework_jni):
+        fail("Route info JNI warning-consumer contract drifted")
     if "native RoadSpeedLimitInfo nativeGetCurrentRoadSpeedLimit();" not in framework_java:
         fail("Framework current-road native declaration is missing")
     for required in ('jni::GetConstructorID(env, clazz, "(DJJ)V")',
@@ -276,6 +279,8 @@ def verify_apk(apk: Path) -> None:
             defined_methods.update(dex_defined_methods(dex))
 
     for method in (("Lapp/organicmaps/sdk/routing/RoadSpeedLimitInfo;", "<init>", "(DJJ)V"),
+                   ("Lapp/organicmaps/sdk/Framework;", "nativeReadRouteFollowingInfo",
+                    "(Z)Lapp/organicmaps/sdk/routing/RoutingInfo;"),
                    ("Lapp/organicmaps/sdk/Framework;", "nativeGetCurrentRoadSpeedLimit",
                     "()Lapp/organicmaps/sdk/routing/RoadSpeedLimitInfo;"),
                    ("Lapp/organicmaps/sdk/location/LocationState;", "nativeRecenterToCurrentPosition",

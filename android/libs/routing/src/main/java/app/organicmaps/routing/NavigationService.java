@@ -465,7 +465,7 @@ public class NavigationService extends Service implements LocationListener
     final OfflineNavigationVoicePack.GpsSignalEvent gpsSignalEvent = mGpsSignalState.onLocationUpdated();
     final NavigationNotification notification = Framework.nativeGenerateNotifications(Config.TTS.getAnnounceStreets());
     final String[] turnNotifications = notification == null ? null : notification.getTexts();
-    final RoutingInfo routingInfo = Framework.nativeGetRouteFollowingInfo();
+    final RoutingInfo routingInfo = Framework.takeNavigationUpdate();
     final TtsPlayer.State ttsState = TtsPlayer.getState();
     boolean playedTtsFallback = false;
 

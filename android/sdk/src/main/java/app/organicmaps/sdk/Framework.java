@@ -211,9 +211,24 @@ public class Framework
 
   public static native void nativeDisableFollowing();
 
+  /** Read-only snapshot. Display refreshes must not acknowledge a pending warning. */
+  @Nullable
+  public static RoutingInfo nativeGetRouteFollowingInfo()
+  {
+    return nativeReadRouteFollowingInfo(false);
+  }
+
+  /** The active navigation service is the only consumer of one-shot warning signals. */
+  @Nullable
+  public static RoutingInfo takeNavigationUpdate()
+  {
+    return nativeReadRouteFollowingInfo(true);
+  }
+
+  @Keep
   @FastNative
   @Nullable
-  public static native RoutingInfo nativeGetRouteFollowingInfo();
+  private static native RoutingInfo nativeReadRouteFollowingInfo(boolean consumeWarning);
 
   @Nullable
   public static native RoadSpeedLimitInfo nativeGetCurrentRoadSpeedLimit();

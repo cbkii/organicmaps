@@ -1297,7 +1297,8 @@ JNIEXPORT jint Java_app_organicmaps_sdk_Framework_nativeGetSpeedCamManagerMode(J
   return static_cast<jint>(frm()->GetRoutingManager().GetSpeedCamManager().GetMode());
 }
 
-JNIEXPORT jobject Java_app_organicmaps_sdk_Framework_nativeGetRouteFollowingInfo(JNIEnv * env, jclass)
+JNIEXPORT jobject Java_app_organicmaps_sdk_Framework_nativeReadRouteFollowingInfo(JNIEnv * env, jclass,
+                                                                                 jboolean consumeWarning)
 {
   RoutingManager & rm = frm()->GetRoutingManager();
   if (!rm.IsRoutingActive())
@@ -1308,7 +1309,7 @@ JNIEXPORT jobject Java_app_organicmaps_sdk_Framework_nativeGetRouteFollowingInfo
   if (!info.IsValid())
     return nullptr;
 
-  return routing_jni::CreateRoutingInfo(env, info, rm);
+  return routing_jni::CreateRoutingInfo(env, info, rm, consumeWarning == JNI_TRUE);
 }
 
 JNIEXPORT jobjectArray Java_app_organicmaps_sdk_Framework_nativeGetRouteJunctionPoints(JNIEnv * env, jclass,
@@ -1942,8 +1943,8 @@ JNIEXPORT void Java_app_organicmaps_sdk_Framework_nativeResetDonations(JNIEnv *,
 namespace
 {
 JNINativeMethod const frameworkMethods[] = {
-    {"nativeGetRouteFollowingInfo", "()Lapp/organicmaps/sdk/routing/RoutingInfo;",
-     reinterpret_cast<void *>(&Java_app_organicmaps_sdk_Framework_nativeGetRouteFollowingInfo)},
+    {"nativeReadRouteFollowingInfo", "(Z)Lapp/organicmaps/sdk/routing/RoutingInfo;",
+     reinterpret_cast<void *>(&Java_app_organicmaps_sdk_Framework_nativeReadRouteFollowingInfo)},
     {"nativeGetCurrentRoadSpeedLimit", "()Lapp/organicmaps/sdk/routing/RoadSpeedLimitInfo;",
      reinterpret_cast<void *>(&Java_app_organicmaps_sdk_Framework_nativeGetCurrentRoadSpeedLimit)},
 };
