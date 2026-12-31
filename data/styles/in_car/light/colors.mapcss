@@ -88,8 +88,8 @@
 @leisure: #697D70;
 
 /* BUILDINGS */
-@housenumber: #252A2E;
-@building_label: #252A2E;
+@housenumber: #040608;
+@building_label: #040608;
 @building0: #877B76;
 @building1: #707A82;
 @building_border0: #68737C;

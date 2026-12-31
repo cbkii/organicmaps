@@ -36,6 +36,8 @@ public class InCarMapPaletteContrastTest
     assertContrastAtLeast(palette, "label_light", "background", 4.5);
     assertContrastAtLeast(palette, "building_label", "building0", 4.5);
     assertContrastAtLeast(palette, "building_label", "building1", 4.5);
+    assertContrastAtLeast(palette, "housenumber", "building0", 4.5);
+    assertContrastAtLeast(palette, "housenumber", "building1", 4.5);
   }
 
   @Test
