@@ -62,7 +62,7 @@ final class AudioFocusManager
                              .build();
   }
 
-  public boolean requestAudioFocus()
+  public synchronized boolean requestAudioFocus()
   {
     final int result;
     try
@@ -98,7 +98,7 @@ final class AudioFocusManager
     return true;
   }
 
-  public void releaseAudioFocus()
+  public synchronized void releaseAudioFocus()
   {
     if (mPriority != null)
       mPriority.stop();
@@ -116,7 +116,7 @@ final class AudioFocusManager
     catch (RuntimeException e)
     {
       Logger.w(TAG, "Music state unavailable", e);
-      return false;
+      return mPriority != null;
     }
   }
 
@@ -134,8 +134,12 @@ final class AudioFocusManager
     Logger.i(TAG, "Audio focus change: " + focusChange);
     if (focusChange == AudioManager.AUDIOFOCUS_LOSS || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
     {
-      if (mPriority != null)
-        mPriority.stop();
+      synchronized (this)
+      {
+        if (mPriority != null)
+          mPriority.stop();
+      }
+      // The listener can stop TTS under its own playback lock.
       mOnAudioFocusLost.onAudioFocusLost();
     }
     // Continue playing (potentially important) voice command on AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK.

@@ -3,8 +3,8 @@
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-  <permission android:name="app.organicmaps.incar.permission.GUIDANCE" android:protectionLevel="signature" />
-  <uses-permission android:name="app.organicmaps.incar.permission.GUIDANCE" />
+  <permission android:name="${applicationId}.permission.GUIDANCE" android:protectionLevel="signature" />
+  <uses-permission android:name="${applicationId}.permission.GUIDANCE" />
 
   <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
 
