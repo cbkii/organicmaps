@@ -3,12 +3,16 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from verify_in_car_light_palette import (
+    DRULE_COLOUR,
+    DRULE_LINE_COLOUR,
     STYLE_COLOR,
     VAR,
     VerificationError,
+    composite_encoded_srgb,
     contrast,
     find_rule_properties,
     read_values,
@@ -71,6 +75,44 @@ def require_numeric_property(path: Path, selector: str, property_name: str, mini
         )
 
 
+def check_roadside_contrast(root: Path) -> None:
+    """Compare opaque driving surfaces with packed roadside colours over the base map."""
+    colours = {}
+    surroundings = {}
+    lines = {"waterway-river", "railway-rail", "railway-tram", "barrier-fence", "barrier-hedge"}
+    feature = ""
+    for line in (root / "data/drules_in_car.txt").read_text(encoding="utf-8").splitlines():
+        if match := DRULE_COLOUR.fullmatch(line):
+            key, day, night = match.groups()
+            colours[key] = (day, night)
+        elif line.startswith("type "):
+            feature = line[5:]
+        elif line.startswith("    area "):
+            match = re.match(r"    area color=(c[0-9]+)\b", line)
+            if not match or match[1] not in colours:
+                raise VerificationError(f"Missing area colour for {feature}")
+            surroundings.setdefault(match[1], set()).add(feature)
+        elif feature in lines and (match := DRULE_LINE_COLOUR.match(line)):
+            surroundings.setdefault(match[1], set()).add(feature)
+
+    required = {"landuse-grass", "natural-grassland", "leisure-park", "landuse-forest",
+                "natural-water", "amenity-parking", "building", "landuse-farmland"}
+    required.update(lines)
+    if not required.issubset(set().union(*surroundings.values())):
+        raise VerificationError("Missing roadside features in packed InCar rules")
+    for index, mode in enumerate(("light", "dark")):
+        path = root / f"data/styles/in_car/{mode}/colors.mapcss"
+        palette = read_values(path, VAR)
+        base = require_colour(palette, "background", path)
+        for key, features in surroundings.items():
+            packed = colours[key][index]
+            # Drawing rules encode transparency, not opacity, in the high byte.
+            fill = composite_encoded_srgb("#" + packed[3:], base, 1 - int(packed[1:3], 16) / 255)
+            minimum = 4.0 if mode == "light" and "landuse-grass" in features else 3.0
+            for road in ROAD_NAMES:
+                require_ratio(f"{mode} {road}/{min(features)}", require_colour(palette, road, path), fill, minimum)
+
+
 def main() -> int:
     root = Path(__file__).resolve().parents[2]
     palette_path = root / "data/styles/in_car/light/colors.mapcss"
@@ -78,6 +120,7 @@ def main() -> int:
     geometry_path = root / "data/styles/in_car/include/InCarOverrides.mapcss"
 
     try:
+        check_roadside_contrast(root)
         palette = read_values(palette_path, VAR)
         style_colours = read_values(style_path, STYLE_COLOR)
         background = require_colour(palette, "background", palette_path)

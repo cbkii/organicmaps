@@ -24,11 +24,8 @@ test -x configure.sh || {
 
 base_version_name="0.0.0"
 version_name="0.0.0-InCar"
-# The normal In-Car resolver tops out at 2,099,999,999 while the Gradle
-# release override permits Android's 2,100,000,000 ceiling. Reserve that one
-# otherwise-unused code for this fixed TESTING lane so any normal release can
-# be replaced without -d/uninstall and TESTING snapshots can update each other.
-version_code="2100000000"
+version_code="${TS18_TESTING_VERSION_CODE:?Latest stable version code required}"
+[[ "$version_code" =~ ^[1-9][0-9]{0,9}$ ]] && (( version_code < 2100000000 )) || exit 1
 keystore_file="${ORGANICMAPS_KEYSTORE_FILE:-$RUNNER_TEMP/temporary-testing-validation.jks}"
 keystore_password="${KEYSTORE_PASSWORD:-temporary-testing-validation}"
 key_alias="${KEY_ALIAS:-temporary-testing-validation}"

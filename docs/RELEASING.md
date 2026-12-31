@@ -35,17 +35,9 @@ For manual runs, keep GitHub's **Use workflow from** selector on `master`. The `
 
 The workflow resolves the requested source to an immutable commit, uses the trusted build helper from `master`, builds the arm64 InCar product, then publishes through the repository release signer. Automatic signed PR snapshots are intentionally limited to same-repository PR heads; fork heads are rejected.
 
-The install APK keeps the production package identity `app.organicmaps.incar` and uses a fixed TESTING update lane:
+The install APK keeps the production package identity `app.organicmaps.incar` and uses `0.0.0-InCar` on arm64-v8a. New TESTING builds use the version code of the Latest stable release. A matching signer allows same-code replacement in either direction when data formats are compatible. A new stable release advances the code. Use the APK hash and source revision to identify each build.
 
-```text
-versionName=0.0.0-InCar
-versionCode=2100000000
-ABI=arm64-v8a
-```
-
-`0.0.0-InCar` is the Organic Maps equivalent of the ts-theme fixed testing version: the existing InCar flavour appends `-InCar` to the base testing version `0.0.0`, avoiding a special product-code path solely for testing.
-
-The high fixed `versionCode` is an intentional Organic Maps-specific adaptation. Normal InCar releases use a billion-scale version-code scheme whose resolver tops out at `2099999999`, while the Gradle release override explicitly permits Android's `2100000000` ceiling. Reserving that otherwise-unused top code for TESTING avoids colliding with any production version this repository can generate, lets any normal release be replaced by a TESTING build, and lets later TESTING snapshots reinstall/update each other without `adb install -d`. Because ordinary production releases have a lower code, moving from a TESTING install back to a normal release requires an explicit uninstall/downgrade path; TESTING is therefore an engineering lane, not a production-release predecessor.
+If an older TESTING build has code `2100000000`, back up your data first. Moving to the current stable version requires a one-time, data-preserving downgrade with an installer that supports it. Stop if it offers to remove the app or clear its data.
 
 Each snapshot is identified as `PR<number>-<sha7>` or `SHA-<sha7>`. The draft retains the newest two complete snapshot groups. Every group contains:
 

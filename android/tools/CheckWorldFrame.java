@@ -11,21 +11,33 @@ class CheckWorldFrame
     BufferedImage frame = ImageIO.read(new File(args[0]));
     if (frame == null)
       throw new IllegalArgumentException("Invalid screenshot");
-    int sea = 0, land = 0, samples = 0;
+    if (!hasMap(frame))
+      System.exit(2);
+  }
+
+  static boolean hasMap(BufferedImage frame)
+  {
+    // Match water and background from the same data/styles/in_car palette.
+    int daySea = 0, dayLand = 0, nightSea = 0, nightLand = 0, samples = 0;
     for (int y = frame.getHeight() / 10; y < frame.getHeight() * 9 / 10; ++y)
     {
       for (int x = frame.getWidth() / 3; x < frame.getWidth() * 9 / 10; ++x)
       {
         int pixel = frame.getRGB(x, y);
-        if (near(pixel, 116, 202, 210))
-          ++sea;
+        if (near(pixel, 40, 126, 153))
+          ++daySea;
         if (near(pixel, 120, 131, 140))
-          ++land;
+          ++dayLand;
+        if (near(pixel, 22, 59, 64))
+          ++nightSea;
+        if (near(pixel, 32, 33, 36))
+          ++nightLand;
         ++samples;
       }
     }
-    if (samples == 0 || sea * 50 < samples || land * 50 < samples)
-      System.exit(2);
+    final boolean day = daySea * 50 >= samples && dayLand * 50 >= samples;
+    final boolean night = nightSea * 50 >= samples && nightLand * 50 >= samples;
+    return samples > 0 && (day || night);
   }
 
   private static boolean near(int pixel, int red, int green, int blue)

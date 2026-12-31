@@ -794,7 +794,7 @@ public enum TtsPlayer
     mVoiceTest = null;
   }
 
-  // A disconnected service may never send onDone/onStop. Check once, off the UI thread,
+  // A disconnected service may never send onDone/onStop. Check off the UI thread,
   // only if the queue is still pending. A long direction must never be stopped by a timer.
   private void watchRouteSpeechLocked(@NonNull TextToSpeech tts, int generation)
   {
@@ -812,7 +812,14 @@ public enum TtsPlayer
     try
     {
       if (tts.isSpeaking())
+      {
+        synchronized (mPlaybackLock)
+        {
+          if (!mFinishingArrival && generation == mUtteranceGeneration.get() && !mPendingUtterances.isEmpty())
+            watchRouteSpeechLocked(tts, generation);
+        }
         return;
+      }
     }
     catch (RuntimeException e)
     {
@@ -941,20 +948,8 @@ public enum TtsPlayer
       return false;
     }
 
-    final boolean addMusicDelay;
-    try
-    {
-      // InCar has already obtained transient navigation focus. Submit the
-      // first word immediately, without probing music or queueing silence.
-      addMusicDelay = !Config.isInCar() && audioFocusManager.isMusicActive();
-    }
-    catch (RuntimeException e)
-    {
-      Logger.w(TAG, "Failed to query music state for TTS", e);
-      releaseAudioFocusIfCurrent(utteranceGeneration);
-      return false;
-    }
-
+    // Allow the music ramp to settle before the first syllable, once per direction.
+    final boolean addMusicDelay = audioFocusManager.isMusicActive();
     final String silentId = addMusicDelay ? makeUtteranceId(utteranceGeneration, TTS_SILENT_UTTERANCE_ID) : null;
     final String[] ids = new String[texts.length];
     synchronized (mPlaybackLock)
@@ -965,7 +960,8 @@ public enum TtsPlayer
       // Reserve every callback in this sequence before crossing into vendor code. A broken TTS implementation may
       // invoke onDone/onError before speak()/playSilentUtterance() returns; pre-accounting prevents such a callback
       // from observing zero, releasing focus, and then having the caller resurrect the queue count afterwards.
-      if (silentId != null)
+      // Some engines omit the silence callback. Only speech owns InCar completion.
+      if (silentId != null && !Config.isInCar())
         mPendingUtterances.add(silentId);
       for (int i = 0; i < ids.length; ++i)
       {
@@ -986,12 +982,23 @@ public enum TtsPlayer
     final int generation = mInitGeneration;
     try
     {
-      if (silentId != null
-          && tts.playSilentUtterance(TTS_SPEAK_DELAY_MILLIS, TextToSpeech.QUEUE_FLUSH, silentId)
-                 != TextToSpeech.SUCCESS)
+      boolean delayed = false;
+      if (silentId != null)
       {
-        Logger.d(TAG, "Failed to play silent utterance for music active delay");
-        return false;
+        try
+        {
+          delayed = tts.playSilentUtterance(Config.isInCar() ? 150L : TTS_SPEAK_DELAY_MILLIS, TextToSpeech.QUEUE_FLUSH,
+                                            silentId)
+                 == TextToSpeech.SUCCESS;
+        }
+        catch (RuntimeException e)
+        {
+          if (!Config.isInCar())
+            throw e;
+          Logger.w(TAG, "Submitting direction without lead time", e);
+        }
+        if (!delayed && !Config.isInCar())
+          return false;
       }
 
       if (Config.isInCar())
@@ -1002,7 +1009,7 @@ public enum TtsPlayer
         // Never append the old "then" to a new turn, or stop its new owner.
         if (utteranceGeneration != mUtteranceGeneration.get())
           return true;
-        final int queueMode = i == 0 && !addMusicDelay ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD;
+        final int queueMode = i == 0 && !delayed ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD;
         int result;
         try
         {

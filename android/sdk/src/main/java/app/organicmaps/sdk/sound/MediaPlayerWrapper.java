@@ -28,6 +28,9 @@ public class MediaPlayerWrapper
   @Nullable
   private final AudioFocusManager mCueFocus;
   private boolean mHasFocus;
+  // The fade belongs to the focus request, even if the decoder is replaced mid-fade.
+  private boolean mWaitingForDuck;
+  private int mFadeGeneration;
   private boolean mIsInitialized;
   private boolean mIsPreparing;
   private String mStreamKey;
@@ -43,7 +46,7 @@ public class MediaPlayerWrapper
     else
       mContext = context;
     mPlayer = new MediaPlayer();
-    mCueFocus = Config.isInCar() ? new AudioFocusManager(mContext, this::stop) : null;
+    mCueFocus = Config.isInCar() ? new AudioFocusManager(mContext, this::stop, true) : null;
   }
 
   // Navigation owns only one cue player. On natural arrival its application
@@ -267,7 +270,7 @@ public class MediaPlayerWrapper
 
   private void startIfPrepared()
   {
-    if (!mIsInitialized)
+    if (!mIsInitialized || mWaitingForDuck)
       return;
     try
     {
@@ -283,6 +286,24 @@ public class MediaPlayerWrapper
           finishPlayback();
           return;
         }
+        if (mCueFocus.isMusicActive())
+        {
+          final int fade = ++mFadeGeneration;
+          mWaitingForDuck = true;
+          UiThread.runLater(() -> {
+            if (fade == mFadeGeneration && mHasFocus)
+            {
+              mWaitingForDuck = false;
+              startIfPrepared();
+            }
+          }, 150L);
+          return;
+        }
+      }
+      if (mCueFocus != null)
+      {
+        final float level = Config.TTS.getVolume();
+        mPlayer.setVolume(level, level);
       }
       mPlayer.start();
       mFirstClipFailure = null;
@@ -335,6 +356,8 @@ public class MediaPlayerWrapper
 
   private void finishPlayback()
   {
+    ++mFadeGeneration;
+    mWaitingForDuck = false;
     clearPlaybackState();
     clearSequence();
     if (mCueFocus != null && mHasFocus)

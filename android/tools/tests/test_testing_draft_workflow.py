@@ -1,3 +1,5 @@
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -9,14 +11,26 @@ HELPER = (ROOT / "scripts/ci/build-incar-testing-input.sh").read_text(encoding="
 
 
 class TestingDraftWorkflowTests(unittest.TestCase):
-    def test_fixed_release_title_and_version_contract_are_unchanged(self):
+    def test_latest_code_and_trusted_checkouts(self):
+        script = ROOT / "scripts/ci/testing_version.py"
+        cmd = [sys.executable, "-I", str(script)]
+        self.assertEqual(subprocess.check_output(cmd + ["in-car-v2.3.1"], text=True).strip(), "1002003001")
+        for invalid in ("", "v1.0", "in-car-v2.3.1-rc1", "in-car-v2.3.1\nBAD=1", "v2100.0.0"):
+            self.assertNotEqual(subprocess.run(cmd + [invalid], capture_output=True).returncode, 0)
+        for workflow in (DRAFT, PUBLISH):
+            self.assertIn("releases/latest", workflow)
+        self.assertLess(DRAFT.index("orchestrator/scripts/ci/testing_version.py"), DRAFT.index("Checkout requested source"))
+        self.assertIn("publisher-tools/scripts/ci/testing_version.py", PUBLISH)
+        self.assertIn("versionCode='$TS18_TESTING_VERSION_CODE'", PUBLISH)
+
+    def test_fixed_draft_title_and_stable_version_code(self):
         self.assertIn("TEST_RELEASE_TITLE: 000 Testing Only Version", PUBLISH)
         self.assertIn("TEST_RELEASE_TAG: 000-testing-only", PUBLISH)
         self.assertIn("is_expected_draft_tag", PUBLISH)
         self.assertIn("^untagged-[0-9a-f]+$", PUBLISH)
         self.assertIn("requested tag remains", PUBLISH)
         self.assertIn('version_name="0.0.0-InCar"', HELPER)
-        self.assertIn('version_code="2100000000"', HELPER)
+        self.assertIn('version_code="${TS18_TESTING_VERSION_CODE:?Latest stable version code required}"', HELPER)
         self.assertIn('testing_package "app.organicmaps.incar"', HELPER)
         self.assertIn('testing_abi "arm64-v8a"', HELPER)
 
@@ -93,7 +107,7 @@ class TestingDraftWorkflowTests(unittest.TestCase):
     def test_install_apk_is_re_signed_and_verified_as_incar(self):
         self.assertIn("organicmaps-incar-testing.jks", PUBLISH)
         self.assertIn("app.organicmaps.incar", PUBLISH)
-        self.assertIn("versionCode='2100000000'", PUBLISH)
+        self.assertIn("versionCode='$TS18_TESTING_VERSION_CODE'", PUBLISH)
         self.assertIn("versionName='0.0.0-InCar'", PUBLISH)
         self.assertIn("lib/arm64-v8a/liborganicmaps.so", PUBLISH)
 
