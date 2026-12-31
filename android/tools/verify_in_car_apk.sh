@@ -327,8 +327,13 @@ if ! grep -Fxq -- 'assets/drules_in_car.bin' "${zip_list}"; then
   fail "Required in-car drawing rules asset is missing: assets/drules_in_car.bin"
 fi
 
+# Profileable keeps native debugging symbols. Only the release has a size cap.
+compact_mode=release
+if [[ "${package_name}" == "app.organicmaps.incar.profileable" ]]; then
+  compact_mode=profileable
+fi
 python3 "$(dirname -- "${BASH_SOURCE[0]}")/report_in_car_apk_metrics.py" \
-  --apk "${apk}" --verify-compact > /dev/null || fail "Compact InCar asset verification failed."
+  --apk "${apk}" --verify-compact "${compact_mode}" > /dev/null || fail "Compact InCar asset verification failed."
 
 grep -E '^classes([0-9]+)?\.dex$' "${zip_list}" > "${dex_entries_file}" || true
 mapfile -t dex_entries < "${dex_entries_file}"

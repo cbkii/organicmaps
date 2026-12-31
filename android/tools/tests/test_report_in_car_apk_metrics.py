@@ -64,13 +64,17 @@ class ReportInCarApkMetricsTest(unittest.TestCase):
             for theme in ("light", "dark"):
                 for item in ("symbols.xml", "symbols.png", "traffic-arrow.png"):
                     entries.append(entry(f"{density}/{theme}/{item}"))
-        METRICS.verify_compact(entries, 45_000_000)
+        entries.insert(1, entry("default/arrow.obj"))
+        METRICS.verify_compact(entries, 45_000_000, release=True)
+        METRICS.verify_compact(entries, 95_000_000, release=False)
         for bad in (entries[1:], entries[:-1], entries + [entry("6plus/light/symbols.png")],
-                    entries + [entry("xxxhdpi/dark/symbols.xml")]):
+                    entries + [entry("ldpi/light/symbols.png")], entries + [entry("xxxhdpi/dark/symbols.xml")]):
             with self.assertRaises(METRICS.MetricsError):
-                METRICS.verify_compact(bad, 40_000_000)
+                METRICS.verify_compact(bad, 40_000_000, release=True)
+            with self.assertRaises(METRICS.MetricsError):
+                METRICS.verify_compact(bad, 95_000_000, release=False)
         with self.assertRaises(METRICS.MetricsError):
-            METRICS.verify_compact(entries, 45_000_001)
+            METRICS.verify_compact(entries, 45_000_001, release=True)
 
     def test_rejects_archive_without_runtime_library(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_dir:

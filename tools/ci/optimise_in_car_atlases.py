@@ -6,6 +6,7 @@ other flavours. This matches generate_symbols.sh's optipng -f0 policy.
 import io
 from pathlib import Path
 import struct
+import tempfile
 import zlib
 
 from PIL import Image
@@ -38,7 +39,11 @@ def optimise(path):
     with Image.open(io.BytesIO(encoded)) as check:
         if check.size != (width, height) or check.mode != "RGBA" or check.tobytes() != pixels:
             raise ValueError(f"Pixels changed for {path}")
-    path.write_bytes(encoded)
+    with tempfile.TemporaryDirectory(dir=path.parent) as staging:
+        candidate = Path(staging) / path.name
+        candidate.write_bytes(encoded)
+        candidate.chmod(path.stat().st_mode & 0o777)
+        candidate.replace(path)
     return len(original) - len(encoded)
 
 

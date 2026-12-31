@@ -1,3 +1,11 @@
+import org.gradle.api.file.FileSystemOperations
+import com.android.build.api.artifact.SingleArtifact
+import com.android.build.api.variant.BuildConfigField
+import com.android.build.api.variant.ResValue
+import com.github.triplet.gradle.androidpublisher.ReleaseStatus
+import ru.cian.huawei.publish.ReleaseNote
+import ru.cian.huawei.publish.ReleaseNotesExtension
+
 // Detect flavors from the task name.
 def taskName = getGradle().getStartParameter().getTaskRequests().toString().toLowerCase()
 def isFdroid = taskName.contains('fdroid')
@@ -27,14 +35,6 @@ if (googleFirebaseServicesEnabled) {
 
 apply from: "${rootProject.rootDir}/groovy/common-config.gradle"
 apply from: "${rootProject.rootDir}/groovy/permission-checker.gradle"
-
-import org.gradle.api.file.FileSystemOperations
-import com.android.build.api.artifact.SingleArtifact
-import com.android.build.api.variant.BuildConfigField
-import com.android.build.api.variant.ResValue
-import com.github.triplet.gradle.androidpublisher.ReleaseStatus
-import ru.cian.huawei.publish.ReleaseNote
-import ru.cian.huawei.publish.ReleaseNotesExtension
 
 def getCommitMessage() {
   return run(['git', '--no-pager', 'show', '-s', '--format=%s%n%n%b', 'HEAD']).trim()

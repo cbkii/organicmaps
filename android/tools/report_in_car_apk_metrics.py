@@ -53,7 +53,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--apk", required=True, type=Path, help="InCar APK to inspect")
     parser.add_argument("--output-json", type=Path, help="Atomically write the JSON report here")
     parser.add_argument("--summary-file", type=Path, help="Append a compact Markdown summary here")
-    parser.add_argument("--verify-compact", action="store_true", help="Check arm64 InCar release size and symbol sets")
+    parser.add_argument("--verify-compact", choices=("release", "profileable"),
+                        help="Check symbol sets and, for releases only, the arm64 size budget")
     return parser.parse_args(argv)
 
 
@@ -70,8 +71,8 @@ RELEASE_LIMIT = 45_000_000
 DENSITIES = ("mdpi", "hdpi", "xhdpi", "xxhdpi")
 
 
-def verify_compact(entries: list[zipfile.ZipInfo], apk_bytes: int) -> None:
-    if apk_bytes > RELEASE_LIMIT:
+def verify_compact(entries: list[zipfile.ZipInfo], apk_bytes: int, *, release: bool) -> None:
+    if release and apk_bytes > RELEASE_LIMIT:
         raise MetricsError(f"InCar APK exceeds {RELEASE_LIMIT} bytes: {apk_bytes}")
     names = {entry.filename: entry.file_size for entry in entries}
     if names.get("assets/symbols/compact-v1") != 2:
@@ -82,11 +83,13 @@ def verify_compact(entries: list[zipfile.ZipInfo], apk_bytes: int) -> None:
                 path = f"assets/symbols/{density}/{theme}/{filename}"
                 if not names.get(path):
                     raise MetricsError(f"Missing or empty {path}")
-    if any(name.startswith(("assets/symbols/6plus/", "assets/symbols/xxxhdpi/")) for name in names):
-        raise MetricsError("Redundant map sheets in compact APK")
+    for name in names:
+        if name.startswith("assets/symbols/") and name != "assets/symbols/compact-v1":
+            if name.split("/")[2] not in (*DENSITIES, "default"):
+                raise MetricsError(f"Unexpected symbol set: {name}")
 
 
-def collect_metrics(apk: Path, *, compact: bool = False) -> dict[str, object]:
+def collect_metrics(apk: Path, *, compact: str = "") -> dict[str, object]:
     if not apk.is_file():
         raise MetricsError(f"APK not found: {apk}")
 
@@ -105,7 +108,7 @@ def collect_metrics(apk: Path, *, compact: bool = False) -> dict[str, object]:
         raise MetricsError(f"Unable to inspect APK ZIP: {apk}") from exc
 
     if compact:
-        verify_compact(entries, apk_bytes)
+        verify_compact(entries, apk_bytes, release=compact == "release")
 
     dex_entries = [info for info in entries if DEX_RE.fullmatch(info.filename)]
     organicmaps_native: dict[str, SizeBucket] = {}
