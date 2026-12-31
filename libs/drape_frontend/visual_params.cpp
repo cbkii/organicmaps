@@ -5,6 +5,7 @@
 #include "platform/platform.hpp"
 
 #include "coding/point_coding.hpp"  // kMwmPointAccuracy
+#include "coding/zip_reader.hpp"
 
 #include "geometry/mercator.hpp"
 
@@ -79,11 +80,32 @@ std::string const & VisualParams::GetResourcePostfix(double visualScale)
       {"xxhdpi", kXxhdpiScale}, {"xxxhdpi", kXxxhdpiScale},
   };
 
+  // The shared Android library serves both full SDK and compact InCar packages.
+  // Consult only the APK, never a writable map directory. Keep the actual visual
+  // scale for layout and gestures. Only the choice of texture set changes.
+#ifdef OMIM_OS_ANDROID
+  static bool const compact = []
+  {
+    try
+    {
+      return ZipFileReader(GetPlatform().ResourcesDir(), "assets/symbols/compact-v1").UncompressedSize() == 2;
+    }
+    catch (RootException const &)
+    {
+      return false;
+    }
+  }();
+#else
+  bool constexpr compact = false;
+#endif
+
   // Looking for the nearest available scale.
   int postfixIndex = -1;
   double minValue = std::numeric_limits<double>::max();
   for (int i = 0; i < static_cast<int>(ARRAY_SIZE(postfixes)); i++)
   {
+    if (compact && (postfixes[i].second == k6plusScale || postfixes[i].second == kXxxhdpiScale))
+      continue;
     double val = fabs(postfixes[i].second - visualScale);
     if (val < minValue)
     {

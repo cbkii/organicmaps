@@ -28,6 +28,8 @@ if (googleFirebaseServicesEnabled) {
 apply from: "${rootProject.rootDir}/groovy/common-config.gradle"
 apply from: "${rootProject.rootDir}/groovy/permission-checker.gradle"
 
+import org.gradle.api.file.FileSystemOperations
+import com.android.build.api.artifact.SingleArtifact
 import com.android.build.api.variant.BuildConfigField
 import com.android.build.api.variant.ResValue
 import com.github.triplet.gradle.androidpublisher.ReleaseStatus
@@ -388,6 +390,43 @@ registerCheckApkPermissionsTasks(project) { variantName ->
 }
 
 
+// Transform only the merged InCar assets. The shared SDK and generated source
+// tree retain every resolution, even in a multi-flavour Gradle invocation.
+@CacheableTask
+abstract class CompactInCarSymbols extends DefaultTask {
+  @InputDirectory
+  @PathSensitive(PathSensitivity.RELATIVE)
+  abstract DirectoryProperty getInputAssets()
+
+  @OutputDirectory
+  abstract DirectoryProperty getOutputAssets()
+
+  @javax.inject.Inject
+  abstract FileSystemOperations getFileOps()
+
+  @TaskAction
+  void compact() {
+    def sourceDir = inputAssets.get().asFile
+    def targetDir = outputAssets.get().asFile
+    fileOps.sync {
+      from sourceDir
+      into targetDir
+      exclude 'symbols/6plus/**', 'symbols/xxxhdpi/**'
+    }
+    for (density in ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi']) {
+      for (theme in ['light', 'dark']) {
+        for (asset in ['symbols.png', 'symbols.xml', 'traffic-arrow.png']) {
+          def path = "symbols/${density}/${theme}/${asset}"
+          if (!new File(targetDir, path).isFile()) {
+            throw new GradleException("Missing InCar map asset: ${path}")
+          }
+        }
+      }
+    }
+    new File(targetDir, 'symbols/compact-v1').setText('1\n', 'UTF-8')
+  }
+}
+
 androidComponents {
   def adb = sdkComponents.adb
 
@@ -417,6 +456,12 @@ androidComponents {
         variant.applicationId.map { new ResValue(it, null) })
 
     def variantCap = variant.name.capitalize()
+    if (variant.flavorName == 'inCar') {
+      def compact = tasks.register("compact${variantCap}Symbols", CompactInCarSymbols)
+      variant.artifacts.use(compact)
+          .wiredWithDirectories({ it.inputAssets }, { it.outputAssets })
+          .toTransform(SingleArtifact.ASSETS.INSTANCE)
+    }
     def installTaskName = "install${variantCap}"
     def runTaskName = "run${variantCap}"
 

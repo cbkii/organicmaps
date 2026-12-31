@@ -327,6 +327,9 @@ if ! grep -Fxq -- 'assets/drules_in_car.bin' "${zip_list}"; then
   fail "Required in-car drawing rules asset is missing: assets/drules_in_car.bin"
 fi
 
+python3 "$(dirname -- "${BASH_SOURCE[0]}")/report_in_car_apk_metrics.py" \
+  --apk "${apk}" --verify-compact > /dev/null || fail "Compact InCar asset verification failed."
+
 grep -E '^classes([0-9]+)?\.dex$' "${zip_list}" > "${dex_entries_file}" || true
 mapfile -t dex_entries < "${dex_entries_file}"
 [[ "${#dex_entries[@]}" -gt 0 ]] || fail "No classes*.dex entries were found in the in-car APK."
