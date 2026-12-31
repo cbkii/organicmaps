@@ -35,10 +35,16 @@ final class AudioFocusManager
   @NonNull
   private final AudioFocusRequestCompat mAudioFocusRequest;
   private final boolean mManageAudioMode;
-  private boolean mPlaybackAllowed = false;
+  private final GuidancePriority mPriority;
 
   public AudioFocusManager(@NonNull Context context, @NonNull OnAudioFocusLost onAudioFocusLost)
   {
+    this(context, onAudioFocusLost, false);
+  }
+
+  AudioFocusManager(@NonNull Context context, @NonNull OnAudioFocusLost onAudioFocusLost, boolean cue)
+  {
+    mPriority = Config.isInCar() ? new GuidancePriority(context, cue) : null;
     mAudioManager = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
     mOnAudioFocusLost = onAudioFocusLost;
     // The direct-display in-car build is an ordinary app, not the platform-wide telephony/audio owner.
@@ -58,14 +64,27 @@ final class AudioFocusManager
 
   public boolean requestAudioFocus()
   {
-    final int result = AudioManagerCompat.requestAudioFocus(mAudioManager, mAudioFocusRequest);
-    mPlaybackAllowed = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
-    if (!mPlaybackAllowed)
+    final int result;
+    try
     {
+      result = AudioManagerCompat.requestAudioFocus(mAudioManager, mAudioFocusRequest);
+    }
+    catch (RuntimeException e)
+    {
+      if (mPriority != null)
+        mPriority.stop();
+      throw e;
+    }
+    if (result != AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+    {
+      if (mPriority != null)
+        mPriority.stop();
       Logger.w(TAG, "Audio focus request failed");
       return false;
     }
 
+    if (mPriority != null)
+      mPriority.start();
     if (!mManageAudioMode)
       return true;
 
@@ -81,15 +100,24 @@ final class AudioFocusManager
 
   public void releaseAudioFocus()
   {
+    if (mPriority != null)
+      mPriority.stop();
     AudioManagerCompat.abandonAudioFocusRequest(mAudioManager, mAudioFocusRequest);
-    mPlaybackAllowed = false;
     if (mManageAudioMode)
       mAudioManager.setMode(AudioManager.MODE_NORMAL);
   }
 
   public boolean isMusicActive()
   {
-    return mAudioManager.isMusicActive();
+    try
+    {
+      return mAudioManager.isMusicActive();
+    }
+    catch (RuntimeException e)
+    {
+      Logger.w(TAG, "Music state unavailable", e);
+      return false;
+    }
   }
 
   public boolean isBluetoothScoDeviceUsed()
@@ -104,14 +132,10 @@ final class AudioFocusManager
   private void onAudioFocusChange(int focusChange)
   {
     Logger.i(TAG, "Audio focus change: " + focusChange);
-    if (focusChange == AudioManager.AUDIOFOCUS_GAIN || focusChange == AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
-        || focusChange == AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+    if (focusChange == AudioManager.AUDIOFOCUS_LOSS || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
     {
-      mPlaybackAllowed = true;
-    }
-    else if (focusChange == AudioManager.AUDIOFOCUS_LOSS || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
-    {
-      mPlaybackAllowed = false;
+      if (mPriority != null)
+        mPriority.stop();
       mOnAudioFocusLost.onAudioFocusLost();
     }
     // Continue playing (potentially important) voice command on AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK.

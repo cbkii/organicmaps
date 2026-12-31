@@ -28,6 +28,7 @@ public class MediaPlayerWrapper
   @Nullable
   private final AudioFocusManager mCueFocus;
   private boolean mHasFocus;
+  private boolean mWaitingForDuck;
   private boolean mIsInitialized;
   private boolean mIsPreparing;
   private String mStreamKey;
@@ -43,7 +44,7 @@ public class MediaPlayerWrapper
     else
       mContext = context;
     mPlayer = new MediaPlayer();
-    mCueFocus = Config.isInCar() ? new AudioFocusManager(mContext, this::stop) : null;
+    mCueFocus = Config.isInCar() ? new AudioFocusManager(mContext, this::stop, true) : null;
   }
 
   // Navigation owns only one cue player. On natural arrival its application
@@ -267,7 +268,7 @@ public class MediaPlayerWrapper
 
   private void startIfPrepared()
   {
-    if (!mIsInitialized)
+    if (!mIsInitialized || mWaitingForDuck)
       return;
     try
     {
@@ -283,6 +284,24 @@ public class MediaPlayerWrapper
           finishPlayback();
           return;
         }
+        if (mCueFocus.isMusicActive())
+        {
+          final int generation = mGeneration;
+          mWaitingForDuck = true;
+          UiThread.runLater(() -> {
+            if (generation == mGeneration && mHasFocus)
+            {
+              mWaitingForDuck = false;
+              startIfPrepared();
+            }
+          }, 150L);
+          return;
+        }
+      }
+      if (mCueFocus != null)
+      {
+        final float level = Config.TTS.getVolume();
+        mPlayer.setVolume(level, level);
       }
       mPlayer.start();
       mFirstClipFailure = null;
@@ -356,6 +375,7 @@ public class MediaPlayerWrapper
   private void clearPlaybackState()
   {
     ++mGeneration;
+    mWaitingForDuck = false;
     mIsInitialized = false;
     mIsPreparing = false;
     mStreamKey = null;

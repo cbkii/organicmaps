@@ -547,7 +547,8 @@ public final class Config
 
     public static float getVolume()
     {
-      return getFloat(Keys.VOLUME, Defaults.VOLUME);
+      final float volume = getFloat(Keys.VOLUME, Defaults.VOLUME);
+      return Float.isNaN(volume) ? Defaults.VOLUME : Math.max(0f, Math.min(1f, volume));
     }
 
     public static void setVolume(final float volume)

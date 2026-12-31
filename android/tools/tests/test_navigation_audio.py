@@ -182,7 +182,7 @@ public class Speech {
     boolean granted=true;
     int queries;
     boolean requestAudioFocus(){focus=granted;return granted;}
-    boolean isMusicActive(){queries++;return true;}
+    boolean music; boolean isMusicActive(){queries++;return music;}
   }
   class TextToSpeech {
     static final int QUEUE_FLUSH=0, QUEUE_ADD=1, SUCCESS=0, ERROR=-1;
@@ -201,7 +201,11 @@ public class Speech {
       if(throwNext&&mode==QUEUE_ADD)throw new IllegalStateException();
       return refuseNext&&mode==QUEUE_ADD?-1:SUCCESS;
     }
-    int playSilentUtterance(long duration,int mode,String id){calls.add("silent"+mode);return SUCCESS;}
+    boolean rejectSilent;
+    int playSilentUtterance(long duration,int mode,String id){
+      if(duration!=(Config.car?150:50))throw new AssertionError("lead time");
+      calls.add("silent"+mode);return rejectSilent?ERROR:SUCCESS;
+    }
   }
   String makeUtteranceId(int gen,String id){return gen+":"+id;}
   void releaseAudioFocusIfCurrent(int gen){}
@@ -218,8 +222,17 @@ public class Speech {
     Speech p=new Speech();
     String[] words={"first","next"};
     if(!p.speakSequence(words,null)||!p.mTts.calls.equals(List.of("first0","next1"))
-        ||p.mPendingUtterances.size()!=2||p.mAudioFocusManager.queries!=0)
+        ||p.mPendingUtterances.size()!=2||p.mAudioFocusManager.queries!=1)
       throw new AssertionError("InCar delayed first speech: "+p.mTts.calls);
+    p.mAudioFocusManager.music=true;
+    for(boolean reject:new boolean[]{false,true}){
+      p.mTts.calls.clear();p.mTts.rejectSilent=reject;
+      if(!p.speakSequence(words,null)||!p.mTts.calls.equals(List.of("silent0",reject?"first0":"first1","next1"))
+          ||p.mPendingUtterances.size()!=2)throw new AssertionError("lead or speech queue");
+      for(String id:List.copyOf(p.mPendingUtterances))p.handleStop(id,Completion.DONE);
+      if(p.focus)throw new AssertionError("missing silence callback held focus");
+    }
+    p.mAudioFocusManager.music=false;p.mTts.rejectSilent=false;
     p.mTts.calls.clear();p.mAudioFocusManager.granted=false;
     if(p.speakSequence(words,null)||!p.mTts.calls.isEmpty()||p.mPendingUtterances.size()!=0)
       throw new AssertionError("focus denial did not stop speech");
@@ -293,17 +306,19 @@ public class Speech {
       throw new AssertionError("lost callback ducked music after engine went idle");
     p.mTts.busy=true;
     p.speakSequence(new String[]{"long turn"},null);
-    UiThread.timer.run();ThreadPool.drain();UiThread.flush();
-    if(!p.focus||p.mPendingUtterances.size()!=1)throw new AssertionError("long turn cut off");
+    Runnable check=UiThread.timer;UiThread.timer=null;check.run();ThreadPool.drain();UiThread.flush();
+    if(!p.focus||p.mPendingUtterances.size()!=1||UiThread.timer==null)throw new AssertionError("long turn cut off");
     p.mTts.busy=false;
+    UiThread.timer.run();ThreadPool.drain();UiThread.flush();
+    if(p.focus)throw new AssertionError("idle long direction held focus");
     p.speakSequence(new String[]{"new turn"},null);
     UiThread.timer.run();ThreadPool.drain();
     p.speakSequence(new String[]{"replacement"},null);UiThread.flush();
     if(!p.focus||p.mPendingUtterances.size()!=1)throw new AssertionError("old check released replacement");
-    Runnable retired=UiThread.timer;
+    Runnable retired=UiThread.timer;int previousProbes=p.mTts.probes;
     p.handleStop(p.mPendingUtterances.get(0),Completion.DONE);
     retired.run();ThreadPool.drain();
-    if(p.focus||UiThread.timer!=null||p.mTts.probes!=3)throw new AssertionError("stale check");
+    if(p.focus||UiThread.timer!=null||p.mTts.probes!=previousProbes)throw new AssertionError("stale check");
     p.mTts.disconnected=true;
     p.speakSequence(new String[]{"lost"},()->{throw new AssertionError("late tone");});
     UiThread.timer.run();ThreadPool.drain();UiThread.flush();
@@ -329,20 +344,88 @@ public class Speech {
     orphan.run();p.cancelArrival();
     if(!p.focus)throw new AssertionError("new route interrupted");
     p.stop();
-    p.mTts.calls.clear();p.mTts.refuseNext=false;Config.car=false;
+    p.mTts.calls.clear();p.mTts.refuseNext=false;Config.car=false;p.mAudioFocusManager.music=true;
     if(!p.speakSequence(words,null)||!p.mTts.calls.equals(List.of("silent0","first1","next1"))
         ||p.mPendingUtterances.size()!=3)throw new AssertionError("non-InCar changed");
   }
 }
 '''}, 'Speech')
 
+    def test_guidance_signals_are_scoped_replaceable_and_bounded(self):
+        pkg = 'app/organicmaps/sdk/sound/'
+        run_probe({
+            pkg+'GuidancePriority.java': (SOUND/'GuidancePriority.java').read_text(),
+            'androidx/annotation/NonNull.java': 'package androidx.annotation;public @interface NonNull{}',
+            'android/os/SystemClock.java': '''package android.os;
+              public class SystemClock {
+                public static long now=1;
+                public static long elapsedRealtime(){return now;}
+                public static long elapsedRealtimeNanos(){return now*1000000;}
+              }''',
+            'android/content/Context.java': '''package android.content;
+              public class Context {
+                public Context getApplicationContext(){return this;}
+                public String log="";
+                public boolean fail;
+                public void sendBroadcast(Intent i){
+                  if(fail)throw new SecurityException();
+                  if(i.stamp!=android.os.SystemClock.elapsedRealtimeNanos())throw new AssertionError();
+                  log+=i.channel+":"+i.active+" ";
+                }
+              }''',
+            'android/content/Intent.java': '''package android.content;
+              public class Intent {
+                public static final int FLAG_RECEIVER_REGISTERED_ONLY=1,FLAG_RECEIVER_FOREGROUND=2;
+                long channel=-1,active=-1,stamp;
+                public Intent(String a){if(!a.equals("app.organicmaps.incar.GUIDANCE_V1"))throw new AssertionError();}
+                public Intent setPackage(String p){if(!p.equals("com.tw.media"))throw new AssertionError();return this;}
+                public Intent addFlags(int f){if(f!=3)throw new AssertionError();return this;}
+                public Intent putExtra(String k,long v){
+                  switch(k){
+                    case "channel":channel=v;break;
+                    case "active":active=v;break;
+                    case "stamp":stamp=v;break;
+                    default:throw new AssertionError();
+                  }
+                  return this;
+                }
+              }''',
+            'app/organicmaps/sdk/util/log/Logger.java': '''package app.organicmaps.sdk.util.log;
+              public class Logger {public static void w(Object...args){} public static void i(Object...args){}}''',
+            'app/organicmaps/sdk/util/concurrency/UiThread.java': '''package app.organicmaps.sdk.util.concurrency;
+              public class UiThread {
+                public static final java.util.Set<Runnable> tasks=new java.util.HashSet<>();
+                public static void runLater(Runnable r,long ms){
+                  if(ms!=1000||!tasks.add(r))throw new AssertionError();
+                }
+                public static void cancelDelayedTasks(Runnable r){tasks.remove(r);}
+              }''',
+            pkg+'Signal.java': '''package app.organicmaps.sdk.sound;
+              import static app.organicmaps.sdk.util.concurrency.UiThread.tasks;
+              public class Signal {
+                public static void main(String[] args){
+                  var c=new android.content.Context();
+                  var a=new GuidancePriority(c,false);
+                  var b=new GuidancePriority(c,false);
+                  var cue=new GuidancePriority(c,true);
+                  a.start();cue.start();b.start();a.stop();a.run();
+                  if(tasks.size()!=2)throw new AssertionError();
+                  android.os.SystemClock.now+=1000;tasks.remove(b);b.run();
+                  cue.stop();cue.stop();android.os.SystemClock.now+=45000;b.run();
+                  if(!tasks.isEmpty()||!c.log.equals("0:1 1:1 0:1 0:1 1:0 0:0 "))throw new AssertionError(c.log);
+                  c.fail=true;a.start();a.stop();
+                  if(!tasks.isEmpty())throw new AssertionError("signal failure retained callback");
+                }
+              }'''
+        }, 'app.organicmaps.sdk.sound.Signal')
+
     def test_offline_cues_share_focus_until_completion_or_loss(self):
         pkg = 'app/organicmaps/sdk/sound/'
         run_probe({
             'app/organicmaps/sdk/util/concurrency/UiThread.java': '''package app.organicmaps.sdk.util.concurrency;
               public class UiThread {
-                public static Runnable guard;
-                public static void runLater(Runnable r,long ms){if(guard!=null||ms!=10000)throw new AssertionError();guard=r;}
+                public static Runnable guard,lead;
+                public static void runLater(Runnable r,long ms){if(ms==150){lead=r;return;}if(guard!=null||ms!=10000)throw new AssertionError();guard=r;}
                 public static void cancelDelayedTasks(Runnable r){if(guard==r)guard=null;}
               }''',
             pkg+'MediaPlayerWrapper.java': (SOUND/'MediaPlayerWrapper.java').read_text(),
@@ -364,6 +447,7 @@ public class Speech {
               }''',
             'app/organicmaps/sdk/util/Config.java': '''package app.organicmaps.sdk.util;public class Config {
               public static boolean isInCar(){return true;}
+              public static class TTS {public static float getVolume(){return 0.7f;}}
             }''',
             'app/organicmaps/sdk/util/log/Logger.java': '''package app.organicmaps.sdk.util.log;
               public class Logger {public static void w(Object...args){} public static void i(Object...args){}}''',
@@ -376,6 +460,7 @@ public class Speech {
                 public interface Error {boolean onError(MediaPlayer p,int a,int b);}
                 public Consumer<MediaPlayer> ready,done;public Error error;
                 public void setAudioAttributes(Object args){}
+                public void setVolume(float l,float r){if(l!=0.7f||r!=l)throw new AssertionError("gain");}
                 public void setOnPreparedListener(Consumer<MediaPlayer> f){ready=f;}
                 public void setOnCompletionListener(Consumer<MediaPlayer> f){done=f;}
                 public void setOnErrorListener(Error f){error=f;}
@@ -391,12 +476,14 @@ public class Speech {
               class AudioFocusManager {
                 static Object AUDIO_ATTRIBUTES=new Object();
                 static Runnable loss;static boolean grant=true;static int requests,releases;
-                AudioFocusManager(Object c,Runnable onLoss){loss=onLoss;}
+                static boolean music;
+                boolean isMusicActive(){return music;}
+                AudioFocusManager(Object c,Runnable onLoss, boolean cue){loss=onLoss;}
                 boolean requestAudioFocus(){requests++;return grant;}
                 void releaseAudioFocus(){releases++;}
               }
               public class Probe extends AudioFocusManager {
-                Probe(){super(null,null);}
+                Probe(){super(null,null,true);}
                 static void check(boolean ok,String reason){if(!ok)throw new AssertionError(reason);}
                 public static void main(String[] args){
                   var w=new MediaPlayerWrapper(new android.content.Context());
@@ -464,6 +551,17 @@ public class Speech {
                     check(player.closes==1&&app.organicmaps.sdk.util.concurrency.UiThread.guard==null,
                           "arrival did not close exactly once");
                   }
+                  music=true;
+                  var delayed=new MediaPlayerWrapper(new android.content.Context());
+                  var player=android.media.MediaPlayer.instance;
+                  delayed.playback(99);player.ready.accept(player);delayed.playback(99);
+                  check(player.starts==0,"cue jumped the fade");
+                  loss.run();app.organicmaps.sdk.util.concurrency.UiThread.lead.run();
+                  check(player.starts==0,"cue survived loss");
+                  delayed.playback(clips);player.ready.accept(player);
+                  app.organicmaps.sdk.util.concurrency.UiThread.lead.run();
+                  player.done.accept(player);player.ready.accept(player);
+                  check(player.starts==2,"delayed between clips");delayed.release();
                 }
               }'''
         }, 'app.organicmaps.sdk.sound.Probe')
