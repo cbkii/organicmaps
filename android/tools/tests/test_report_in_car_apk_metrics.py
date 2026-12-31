@@ -53,6 +53,29 @@ class ReportInCarApkMetricsTest(unittest.TestCase):
             self.assertEqual(40, metrics["res"]["uncompressed_bytes"])
             self.assertEqual(60, metrics["assets"]["uncompressed_bytes"])
 
+    def test_compact_release_inventory_and_budget(self) -> None:
+        def entry(path, size=1):
+            info = zipfile.ZipInfo("assets/symbols/" + path)
+            info.file_size = size
+            return info
+
+        entries = [entry("compact-v1", 2)]
+        for density in ("mdpi", "hdpi", "xhdpi", "xxhdpi"):
+            for theme in ("light", "dark"):
+                for item in ("symbols.xml", "symbols.png", "traffic-arrow.png"):
+                    entries.append(entry(f"{density}/{theme}/{item}"))
+        entries.insert(1, entry("default/arrow.obj"))
+        METRICS.verify_compact(entries, 45_000_000, release=True)
+        METRICS.verify_compact(entries, 95_000_000, release=False)
+        for bad in (entries[1:], entries[:-1], entries + [entry("6plus/light/symbols.png")],
+                    entries + [entry("ldpi/light/symbols.png")], entries + [entry("xxxhdpi/dark/symbols.xml")]):
+            with self.assertRaises(METRICS.MetricsError):
+                METRICS.verify_compact(bad, 40_000_000, release=True)
+            with self.assertRaises(METRICS.MetricsError):
+                METRICS.verify_compact(bad, 95_000_000, release=False)
+        with self.assertRaises(METRICS.MetricsError):
+            METRICS.verify_compact(entries, 45_000_001, release=True)
+
     def test_rejects_archive_without_runtime_library(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_dir:
             apk = Path(temporary_dir) / "not-incar.apk"
