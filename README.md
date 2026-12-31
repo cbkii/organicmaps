@@ -6,13 +6,13 @@
 
 **A vehicle-focused Android edition built on the excellent [Organic Maps Project](https://organicmaps.app/).**
 
-[![Latest Release](https://img.shields.io/github/v/release/cbkii/organicmaps?include_prereleases&label=In-Car%20Release)](https://github.com/cbkii/organicmaps/releases)
+[![Latest Release](https://img.shields.io/github/v/release/cbkii/organicmaps?label=In-Car%20Release)](https://github.com/cbkii/organicmaps/releases)
 [![Android](https://img.shields.io/badge/Android-10%2B-3DDC84?logo=android&logoColor=white)](#-device-support)
 [![Architecture](https://img.shields.io/badge/ABI-arm64--v8a-blue)](#-download)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue)](LICENSE)
 [![Upstream](https://img.shields.io/badge/Upstream-Organic%20Maps-orange)](https://github.com/organicmaps/organicmaps)
 
-**[⬇️ Download](https://github.com/cbkii/organicmaps/releases)** ·
+**[⬇️ First stable release · 2.3.1](https://github.com/cbkii/organicmaps/releases/latest)** ·
 **[🗺️ Organic Maps](https://organicmaps.app/)** ·
 **[📖 Build](docs/BUILDING.md)** ·
 **[🔧 Contribute](docs/CONTRIBUTING.md)**
@@ -85,7 +85,9 @@ The In-Car build also removes or reduces application surfaces that are unnecessa
 GitHub Releases is the only supported public distribution surface for this fork.
 
 > [!NOTE]
-> In-Car builds will be published as **pre-releases** while development and physical head-unit validation continue.
+> In-Car 2.3.1 pairs with [Auxio-TS 26.12.2](https://github.com/cbkii/Auxio-TS/releases/latest) to lower music during directions and restore it when speech ends. Set the voice level in Maps and the remaining music level in Auxio.
+
+If an older TESTING build has code `2100000000`, back up your data first. Moving to the current stable version requires a one-time, data-preserving downgrade with an installer that supports it. Stop if it offers to remove the app or clear its data.
 
 ---
 

@@ -69,6 +69,16 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - name: Resolve TESTING code from the latest stable release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          code="$(python3 -I publisher-tools/scripts/ci/testing_version.py "$tag")"
+          echo "TS18_TESTING_VERSION_CODE=$code" >> "$GITHUB_ENV"
+
       - name: Validate minimal hand-off envelope
         shell: bash
         env:
@@ -89,7 +99,7 @@ jobs:
           grep -Eq '^built_sha=[0-9a-f]{40}$' incoming/BUILD_INFO.txt
           grep -Fxq 'testing_package=app.organicmaps.incar' incoming/BUILD_INFO.txt
           grep -Fxq 'testing_version_name=0.0.0-InCar' incoming/BUILD_INFO.txt
-          grep -Fxq 'testing_version_code=2100000000' incoming/BUILD_INFO.txt
+          test "$(sed -n 's/^testing_version_code=//p' incoming/BUILD_INFO.txt)" = "$TS18_TESTING_VERSION_CODE"
           grep -Fxq 'testing_abi=arm64-v8a' incoming/BUILD_INFO.txt
           recorded_run="$(sed -n 's/^build_run_id=//p' incoming/BUILD_INFO.txt | head -n 1)"
           [[ "$recorded_run" == "$SOURCE_RUN_ID" ]] || {
@@ -177,7 +187,7 @@ jobs:
 
           badging="$($aapt dump badging "outgoing/$install_name" | head -n 1)"
           grep -Fq "package: name='app.organicmaps.incar'" <<<"$badging"
-          grep -Fq "versionCode='2100000000'" <<<"$badging"
+          grep -Fq "versionCode='$TS18_TESTING_VERSION_CODE'" <<<"$badging"
           grep -Fq "versionName='0.0.0-InCar'" <<<"$badging"
           unzip -l "outgoing/$install_name" | grep -Fq 'lib/arm64-v8a/liborganicmaps.so'
 

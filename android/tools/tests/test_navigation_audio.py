@@ -456,11 +456,11 @@ public class Speech {
               public class MediaPlayer {
                 public static MediaPlayer instance;
                 public MediaPlayer(){instance=this;}
-                public int starts;public boolean fail,playing;
+                public int starts,levels;public boolean fail,playing;
                 public interface Error {boolean onError(MediaPlayer p,int a,int b);}
                 public Consumer<MediaPlayer> ready,done;public Error error;
                 public void setAudioAttributes(Object args){}
-                public void setVolume(float l,float r){if(l!=0.7f||r!=l)throw new AssertionError("gain");}
+                public void setVolume(float l,float r){levels++;if(l!=0.7f||r!=l)throw new AssertionError("gain");}
                 public void setOnPreparedListener(Consumer<MediaPlayer> f){ready=f;}
                 public void setOnCompletionListener(Consumer<MediaPlayer> f){done=f;}
                 public void setOnErrorListener(Error f){error=f;}
@@ -556,12 +556,14 @@ public class Speech {
                   var player=android.media.MediaPlayer.instance;
                   delayed.playback(99);player.ready.accept(player);delayed.playback(99);
                   check(player.starts==0,"cue jumped the fade");
+                  delayed.playback(100);player.ready.accept(player);
+                  check(player.starts==0,"replacement jumped the fade");
                   loss.run();app.organicmaps.sdk.util.concurrency.UiThread.lead.run();
                   check(player.starts==0,"cue survived loss");
                   delayed.playback(clips);player.ready.accept(player);
                   app.organicmaps.sdk.util.concurrency.UiThread.lead.run();
                   player.done.accept(player);player.ready.accept(player);
-                  check(player.starts==2,"delayed between clips");delayed.release();
+                  check(player.starts==2&&player.levels==2,"clip timing or gain");delayed.release();
                 }
               }'''
         }, 'app.organicmaps.sdk.sound.Probe')

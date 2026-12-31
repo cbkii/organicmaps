@@ -28,7 +28,9 @@ public class MediaPlayerWrapper
   @Nullable
   private final AudioFocusManager mCueFocus;
   private boolean mHasFocus;
+  // The fade belongs to the focus request, even if the decoder is replaced mid-fade.
   private boolean mWaitingForDuck;
+  private int mFadeGeneration;
   private boolean mIsInitialized;
   private boolean mIsPreparing;
   private String mStreamKey;
@@ -286,10 +288,10 @@ public class MediaPlayerWrapper
         }
         if (mCueFocus.isMusicActive())
         {
-          final int generation = mGeneration;
+          final int fade = ++mFadeGeneration;
           mWaitingForDuck = true;
           UiThread.runLater(() -> {
-            if (generation == mGeneration && mHasFocus)
+            if (fade == mFadeGeneration && mHasFocus)
             {
               mWaitingForDuck = false;
               startIfPrepared();
@@ -354,6 +356,8 @@ public class MediaPlayerWrapper
 
   private void finishPlayback()
   {
+    ++mFadeGeneration;
+    mWaitingForDuck = false;
     clearPlaybackState();
     clearSequence();
     if (mCueFocus != null && mHasFocus)
@@ -375,7 +379,6 @@ public class MediaPlayerWrapper
   private void clearPlaybackState()
   {
     ++mGeneration;
-    mWaitingForDuck = false;
     mIsInitialized = false;
     mIsPreparing = false;
     mStreamKey = null;
