@@ -42,12 +42,12 @@
 @unclassified_tunnel_casing: #030405;
 
 /* TRANSPORT */
-@railway_light: #444A4F;
-@railway: #565C61;
-@railway_tourism: #5A524A;
+@railway_light: #373D42;
+@railway: #3A4044;
+@railway_tourism: #433A34;
 @railway_dash: #202124;
 @railway_tunnel: #3C4044;
-@tram: #555B60;
+@tram: #3F4245;
 
 /* AERODROME */
 @aerodrome0: #2C2E31;
@@ -61,10 +61,10 @@
 @glacier: #34373A;
 @water: #163B40;
 @water_bad: #173733;
-@river: #4EA4AD;
+@river: #17424E;
 @wetland: #19322E;
 @forest: #1C3224;
-@beach: #49432B;
+@beach: #3C3522;
 @barerock: #383533;
 @desert: #3B3424;
 
@@ -74,7 +74,7 @@
 @green3: #1F3526;
 @green4: #1D3325;
 @green5: #1C3224;
-@green6: #536A3E;
+@green6: #324626;
 @leisure: #292D29;
 
 /* BUILDINGS */
@@ -82,22 +82,22 @@
 @building_label: #D0D4D8;
 @building0: #2B2D30;
 @building1: #303236;
-@building_border0: #4E5358;
+@building_border0: #43464A;
 
 /* LANDUSE */
 @industrial: #29272B;
 @sport: #203127;
 @parking: #2B2D2E;
 @parking_l: #313335;
-@military: #8F2B24;
-@prison: #747A80;
+@military: #632A29;
+@prison: #383A40;
 @farmland: #2C2D24;
 @farmyard: #302D27;
 
 /* BARRIERS */
-@fence: #5A6065;
-@hedge: #35583A;
-@cliff: #735E4E;
+@fence: #3B4045;
+@hedge: #244730;
+@cliff: #4E382B;
 
 /* LABELS */
 @label_dark: #F1F3F4;

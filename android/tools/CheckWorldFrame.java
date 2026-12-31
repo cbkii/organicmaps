@@ -24,7 +24,7 @@ class CheckWorldFrame
       for (int x = frame.getWidth() / 3; x < frame.getWidth() * 9 / 10; ++x)
       {
         int pixel = frame.getRGB(x, y);
-        if (near(pixel, 116, 202, 210))
+        if (near(pixel, 40, 126, 153))
           ++daySea;
         if (near(pixel, 120, 131, 140))
           ++dayLand;

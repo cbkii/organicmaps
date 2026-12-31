@@ -23,12 +23,12 @@ class Probe {
   }
 
   public static void main(String[] args) {
-    check(0x74cad2, 0x78838c, 85, true);
+    check(0x287e99, 0x78838c, 85, true);
     check(0x163b40, 0x202124, 85, true);
     check(0x163b40, 0x78838c, 85, false);
-    check(0x74cad2, 0x202124, 85, false);
+    check(0x287e99, 0x202124, 85, false);
     check(0x163b40, 0x202124, 3, false);
-    check(0x74cad2, 0x78838c, 167, false);
+    check(0x287e99, 0x78838c, 167, false);
     check(0x202124, 0x202124, 85, false);
     check(0, 0, 85, false);
   }

@@ -40,7 +40,7 @@ It keeps the privacy-friendly, offline-first navigation foundation of Organic Ma
 
 - 👆 larger, clearer touchscreen controls;
 - 👀 better glanceability and readability;
-- 🌗 improved day and night visibility;
+- 🌗 darker daytime grass and clearer separation between roads, parks, buildings and water in both themes;
 - 🪟 better full-screen, split/compact-window layouts;
 - 🔊 offline navigation audio;
 - 🧭 simpler navigation interactions;
