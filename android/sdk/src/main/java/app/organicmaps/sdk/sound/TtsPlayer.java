@@ -987,8 +987,9 @@ public enum TtsPlayer
       {
         try
         {
-          delayed = tts.playSilentUtterance(Config.isInCar() ? 150L : TTS_SPEAK_DELAY_MILLIS,
-                                            TextToSpeech.QUEUE_FLUSH, silentId) == TextToSpeech.SUCCESS;
+          delayed = tts.playSilentUtterance(Config.isInCar() ? 150L : TTS_SPEAK_DELAY_MILLIS, TextToSpeech.QUEUE_FLUSH,
+                                            silentId)
+                 == TextToSpeech.SUCCESS;
         }
         catch (RuntimeException e)
         {
