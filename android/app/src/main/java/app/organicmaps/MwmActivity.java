@@ -72,8 +72,8 @@ import app.organicmaps.editor.FeatureCategoryActivity;
 import app.organicmaps.editor.OsmLoginActivity;
 import app.organicmaps.help.HelpActivity;
 import app.organicmaps.incar.InCarBackPolicy;
+import app.organicmaps.incar.InCarCompass;
 import app.organicmaps.incar.InCarMapDockPolicy;
-import app.organicmaps.incar.InCarOverlayCoordinator;
 import app.organicmaps.incar.InCarRouterPolicy;
 import app.organicmaps.incar.InCarSettingsStore;
 import app.organicmaps.incar.InCarUiModePolicy;
@@ -811,6 +811,11 @@ public class MwmActivity extends BaseMwmFragmentActivity
   {
     mMapController = new MapController(findViewById(R.id.map), MwmApplication.from(this).getLocationHelper(), this,
                                        this::reportUnsupported, isLaunchByDeeplink);
+    if (BuildConfig.IS_IN_CAR)
+    {
+      mMapController.useExternalCompass();
+      InCarCompass.attach(this);
+    }
     getLifecycle().addObserver(mMapController);
 
     initNavigationButtons();
@@ -1538,41 +1543,12 @@ public class MwmActivity extends BaseMwmFragmentActivity
   void updateCompassOffset(int offsetY, int offsetX)
   {
     if (BuildConfig.IS_IN_CAR)
-    {
-      final View map = findViewById(R.id.map);
-      final View speedOrRibbon = RoutingController.get().isNavigating()
-                                   ? findViewById(R.id.nav_next_turn_container)
-                                   : findViewById(R.id.in_car_driving_speed_cluster);
-      final android.graphics.Rect mapBounds = new android.graphics.Rect();
-      final android.graphics.Rect occupied = new android.graphics.Rect();
-      if (map != null && map.getGlobalVisibleRect(mapBounds) && speedOrRibbon != null && speedOrRibbon.isShown()
-          && speedOrRibbon.getGlobalVisibleRect(occupied) && android.graphics.Rect.intersects(mapBounds, occupied))
-      {
-        final int gap = getResources().getDimensionPixelSize(R.dimen.margin_base);
-        // Reserve the full automotive touch band, not just the smaller compass artwork,
-        // so its hit area cannot overlap speed or navigation controls.
-        final int radius = getResources().getDimensionPixelSize(R.dimen.in_car_touch_target_min) / 2;
-        final int[] offsets = InCarOverlayCoordinator.compassOffset(mapBounds, occupied, offsetX, offsetY, gap, radius);
-        offsetX = offsets[0];
-        offsetY = offsets[1];
-      }
-    }
+      return;
     mMapController.updateCompassOffset(offsetX, offsetY);
 
     final double north = MwmApplication.from(this).getSensorHelper().getSavedNorth();
     if (!Double.isNaN(north))
       Map.onCompassUpdated(north, true);
-  }
-
-  /** Reconcile the native compass after the InCar speed/ribbon bounds change. */
-  public void refreshInCarCompassOffset()
-  {
-    if (!BuildConfig.IS_IN_CAR || mMapController == null)
-      return;
-    final Insets bars = mCurrentWindowInsets == null
-                          ? Insets.NONE
-                          : mCurrentWindowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
-    updateCompassOffset(bars.top, bars.right);
   }
 
   public void onMapBottomButtonsHeightChange(float height)

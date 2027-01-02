@@ -75,6 +75,22 @@
       android:defaultValue="true"
       android:persistent="false"
       app:singleLineTitle="false" />
+    <ListPreference
+      android:key="in_car_amber_opacity"
+      android:title="@string/in_car_amber_opacity"
+      android:dependency="in_car_speed_edge_warning"
+      android:entries="@array/in_car_strip_opacity_entries"
+      android:entryValues="@array/in_car_strip_opacity_values"
+      android:persistent="false"
+      app:singleLineTitle="false" />
+    <ListPreference
+      android:key="in_car_red_opacity"
+      android:title="@string/in_car_red_opacity"
+      android:dependency="in_car_speed_edge_warning"
+      android:entries="@array/in_car_strip_opacity_entries"
+      android:entryValues="@array/in_car_strip_opacity_values"
+      android:persistent="false"
+      app:singleLineTitle="false" />
 
     <ListPreference
       android:key="in_car_control_position"

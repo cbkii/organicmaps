@@ -497,6 +497,14 @@ void DrapeEngine::SwitchMyPositionNextMode()
                                   MessagePriority::Normal);
 }
 
+void DrapeEngine::TapCompass()
+{
+  using Mode = ChangeMyPositionModeMessage::EChangeType;
+  m_threadCommutator->PostMessage(ThreadsCommutator::RenderThread,
+                                  make_unique_dp<ChangeMyPositionModeMessage>(Mode::TapCompass),
+                                  MessagePriority::Normal);
+}
+
 void DrapeEngine::LoseLocation()
 {
   using Mode = ChangeMyPositionModeMessage::EChangeType;

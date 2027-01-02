@@ -163,6 +163,7 @@ public:
   void SetCompassInfo(location::CompassInfo const & info);
   void SetGpsInfo(location::GpsInfo const & info, bool isNavigable, location::RouteMatchingInfo const & routeInfo);
   void SwitchMyPositionNextMode();
+  void TapCompass();
   void LoseLocation();
   void StopLocationFollow();
   void RecenterMyPositionPreservingMode(std::function<void(bool)> onResult);

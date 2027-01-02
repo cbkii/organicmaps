@@ -162,22 +162,11 @@ public final class InCarDrivingUi
             if (right - left != oldRight - oldLeft)
               updateSpeedEdgeGeometry(activity, geometryBinding);
           });
-      binding.speedCluster.addOnLayoutChangeListener(
-          (view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
-            if (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom)
-              activity.refreshInCarCompassOffset();
-          });
-      final View navRibbon = activity.findViewById(R.id.nav_next_turn_container);
-      if (navRibbon != null)
-        navRibbon.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
-          if (bottom != oldBottom || top != oldTop)
-            activity.refreshInCarCompassOffset();
-        });
-
       final Binding observed = binding;
       observed.settingsListener = (preferences, key) ->
       {
         if (InCarSettingsStore.KEY_SPEED_EDGE_WARNING.equals(key)
+            || InCarSettingsStore.KEY_AMBER_OPACITY.equals(key) || InCarSettingsStore.KEY_RED_OPACITY.equals(key)
             || InCarSettingsStore.KEY_CONTROL_POSITION.equals(key))
           render(activity, observed, observed.controller.getSnapshot().getValue());
       };
@@ -423,8 +412,6 @@ public final class InCarDrivingUi
       binding.lastSpeedText = speedText;
     }
 
-    final boolean modeChanged =
-        binding.speedCluster.getVisibility() != (snapshot.navigating ? View.GONE : View.VISIBLE);
     binding.speedCluster.setVisibility(snapshot.navigating ? View.GONE : View.VISIBLE);
     if (binding.navigationSpeed != null)
       binding.navigationSpeed.setVisibility(snapshot.navigating ? View.VISIBLE : View.GONE);
@@ -465,8 +452,6 @@ public final class InCarDrivingUi
     binding.roadSpeedLimit.setContentDescription(showRoadLimit ? limitDescription : null);
     if (showRoadLimit)
       binding.roadSpeedLimit.setSpeedLimit(StringUtils.nativeFormatSpeed(displayedLimit), warning);
-    if (modeChanged)
-      binding.speedCluster.post(activity::refreshInCarCompassOffset);
     renderRibbon(activity, snapshot.navigating && warning, InCarSpeedDisplayPolicy.warningStrength());
     if (binding.speedEdgeWarning != null)
     {
@@ -555,7 +540,6 @@ public final class InCarDrivingUi
         params.rightMargin = right;
         binding.speedCluster.setLayoutParams(params);
       }
-      binding.speedCluster.post(activity::refreshInCarCompassOffset);
       return windowInsets;
     });
     ViewCompat.requestApplyInsets(binding.overlay);

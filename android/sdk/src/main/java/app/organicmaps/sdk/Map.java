@@ -58,6 +58,7 @@ public final class Map
   @Nullable
   private LocationHelper mLocationHelper;
 
+  private boolean mExternalCompass;
   private int mCurrentCompassOffsetX;
   private int mCurrentCompassOffsetY;
   private int mBottomWidgetOffsetX;
@@ -102,6 +103,11 @@ public final class Map
     mLocationHelper = locationHelper;
   }
 
+  void useExternalCompass()
+  {
+    mExternalCompass = true;
+  }
+
   /**
    * Moves the map compass using the given offsets.
    *
@@ -121,7 +127,9 @@ public final class Map
     final int navPadding = Utils.dimen(context, R.dimen.nav_frame_padding);
     final int marginX = Utils.dimen(context, R.dimen.margin_compass) + navPadding;
     final int marginY = Utils.dimen(context, R.dimen.margin_compass_top) + navPadding;
-    nativeSetupWidget(WIDGET_COMPASS, mWidth - x - marginX, y + marginY, ANCHOR_CENTER);
+    // Keep the renderer widget registered but outside both the drawing and hit-test area.
+    final int centerX = mExternalCompass ? -Math.max(mWidth, mHeight) : mWidth - x - marginX;
+    nativeSetupWidget(WIDGET_COMPASS, centerX, y + marginY, ANCHOR_CENTER);
     if (forceRedraw && sSurfaceOwner == mHost)
       nativeApplyWidgets();
   }
