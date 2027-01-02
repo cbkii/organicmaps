@@ -15,8 +15,8 @@ import app.organicmaps.R;
 import app.organicmaps.sdk.Framework;
 
 /** Physical bottom-right of the usable map, independent of routing, GPS and driving view. */
-public final class InCarCompass implements DefaultLifecycleObserver, ViewTreeObserver.OnGlobalLayoutListener,
-                                           ViewTreeObserver.OnPreDrawListener
+public final class InCarCompass
+    implements DefaultLifecycleObserver, ViewTreeObserver.OnGlobalLayoutListener, ViewTreeObserver.OnPreDrawListener
 {
   // The renderer is shared across activity recreation. Only the active observers own its callback.
   private static final LiveData<Float> ROTATION = new LiveData<>() {
@@ -33,9 +33,14 @@ public final class InCarCompass implements DefaultLifecycleObserver, ViewTreeObs
     }
   };
 
-  private static final int[] CONTROLS = {R.id.nav_bottom_frame, R.id.routing_bottom_buttons, R.id.routing_sheet_frame,
-                                         R.id.pp__preview, R.id.toolbar, R.id.in_car_browsing_controls,
-                                         R.id.zoom_buttons_container, R.id.in_car_quick_destinations_container};
+  private static final int[] CONTROLS = {R.id.nav_bottom_frame,
+                                         R.id.routing_bottom_buttons,
+                                         R.id.routing_sheet_frame,
+                                         R.id.pp__preview,
+                                         R.id.toolbar,
+                                         R.id.in_car_browsing_controls,
+                                         R.id.zoom_buttons_container,
+                                         R.id.in_car_quick_destinations_container};
   private final View[] mControls = new View[CONTROLS.length];
   private final Rect mBounds = new Rect();
   private final Rect mTarget = new Rect();

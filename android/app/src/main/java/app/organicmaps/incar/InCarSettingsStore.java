@@ -174,7 +174,10 @@ public final class InCarSettingsStore
 
   public static void setStripOpacity(@NonNull Context context, boolean red, int percent)
   {
-    prefs(context).edit().putInt(red ? KEY_RED_OPACITY : KEY_AMBER_OPACITY, Math.max(0, Math.min(100, percent))).apply();
+    prefs(context)
+        .edit()
+        .putInt(red ? KEY_RED_OPACITY : KEY_AMBER_OPACITY, Math.max(0, Math.min(100, percent)))
+        .apply();
   }
 
   public static boolean speedEdgeWarningEnabled(@NonNull Context context)

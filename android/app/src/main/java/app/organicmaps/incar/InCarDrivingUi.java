@@ -165,9 +165,8 @@ public final class InCarDrivingUi
       final Binding observed = binding;
       observed.settingsListener = (preferences, key) ->
       {
-        if (InCarSettingsStore.KEY_SPEED_EDGE_WARNING.equals(key)
-            || InCarSettingsStore.KEY_AMBER_OPACITY.equals(key) || InCarSettingsStore.KEY_RED_OPACITY.equals(key)
-            || InCarSettingsStore.KEY_CONTROL_POSITION.equals(key))
+        if (InCarSettingsStore.KEY_SPEED_EDGE_WARNING.equals(key) || InCarSettingsStore.KEY_AMBER_OPACITY.equals(key)
+            || InCarSettingsStore.KEY_RED_OPACITY.equals(key) || InCarSettingsStore.KEY_CONTROL_POSITION.equals(key))
           render(activity, observed, observed.controller.getSnapshot().getValue());
       };
       MwmApplication.prefs(activity).registerOnSharedPreferenceChangeListener(observed.settingsListener);

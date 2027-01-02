@@ -26,8 +26,8 @@ public final class InCarSpeedWarningView extends View
   public void render(boolean active, @NonNull InCarSpeedDisplayPolicy.Severity severity)
   {
     final boolean red = severity == InCarSpeedDisplayPolicy.Severity.SEVERE;
-    setBackgroundColor(ContextCompat.getColor(getContext(), red ? R.color.in_car_speed_edge_warning_red
-                                                               : R.color.in_car_speed_edge_warning_orange));
+    setBackgroundColor(ContextCompat.getColor(
+        getContext(), red ? R.color.in_car_speed_edge_warning_red : R.color.in_car_speed_edge_warning_orange));
     setAlpha(InCarSettingsStore.stripOpacity(getContext(), red) / 100f);
     setVisibility(active && severity != InCarSpeedDisplayPolicy.Severity.NORMAL ? VISIBLE : GONE);
   }

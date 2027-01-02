@@ -78,8 +78,7 @@ public class Framework
   public static native void nativeShowTrackRect(long track);
 
   @Keep
-  public interface MapRotationListener
-  {
+  public interface MapRotationListener {
     void onMapRotation(double radians);
   }
 
