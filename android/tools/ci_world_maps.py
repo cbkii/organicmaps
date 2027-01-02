@@ -105,6 +105,8 @@ def check(proof, phase, pid=None):
                                          str(proof / f'{phase}.png')], timeout=15)
                 if result.returncode == 2:
                     raise ValueError(f'{phase}: World land and water not visible')
+                if result.returncode == 3:
+                    raise ValueError(f'{phase}: bottom-right compass not visible')
                 result.check_returncode()
             print(f'{phase}: MwmActivity resumed in task {task}')
             return

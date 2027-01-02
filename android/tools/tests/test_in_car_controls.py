@@ -824,6 +824,11 @@ public static void main(String[] args) {
  avoidControl(button,compact,new Rect(404,0,480,160),8);
  assert button.right==396 && button.bottom==156;
  assert button.width()==55 && button.height()==55;
+ Rect tight=new Rect(0,0,480,160);
+ Rect dial=new Rect(425,105,480,160);
+ avoidControl(dial,tight,new Rect(0,84,480,160),8);
+ avoidControl(dial,tight,new Rect(340,0,480,72),8);
+ assert dial.right==332 && dial.bottom==76;
 }
 }"""
         java = shutil.which("java")

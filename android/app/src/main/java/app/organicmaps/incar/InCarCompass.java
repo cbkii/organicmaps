@@ -40,7 +40,9 @@ public final class InCarCompass
                                          R.id.toolbar,
                                          R.id.in_car_browsing_controls,
                                          R.id.zoom_buttons_container,
-                                         R.id.in_car_quick_destinations_container};
+                                         R.id.in_car_quick_destinations_container,
+                                         R.id.in_car_driving_speed_cluster,
+                                         R.id.nav_next_turn_container};
   private final View[] mControls = new View[CONTROLS.length];
   private final Rect mBounds = new Rect();
   private final Rect mTarget = new Rect();
@@ -91,7 +93,12 @@ public final class InCarCompass
   {
     // Fragments swap the controls on route transitions. Keep lookups out of the draw path.
     for (int i = 0; i < CONTROLS.length; ++i)
+    {
       mControls[i] = mRoot.findViewById(CONTROLS[i]);
+      // The normal full-width bottom wrapper is transparent outside the actual button group.
+      if (CONTROLS[i] == R.id.in_car_browsing_controls && mControls[i] == null)
+        mControls[i] = mRoot.findViewById(R.id.map_buttons_bottom);
+    }
   }
 
   @Override
