@@ -452,7 +452,8 @@ public:
     SwitchNextMode,
     LoseLocation,
     StopFollowing,
-    RecenterPreservingMode
+    RecenterPreservingMode,
+    TapCompass
   };
 
   explicit ChangeMyPositionModeMessage(EChangeType changeType, std::function<void(bool)> onRecenterResult = {})

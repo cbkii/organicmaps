@@ -1131,6 +1131,24 @@ JNIEXPORT jlong Java_app_organicmaps_sdk_Framework_nativeGetDataVersion(JNIEnv *
   return frm()->GetCurrentDataVersion();
 }
 
+JNIEXPORT void Java_app_organicmaps_sdk_Framework_nativeSetMapRotationListener(JNIEnv * env, jclass, jobject listener)
+{
+  if (listener == nullptr)
+  {
+    frm()->SetMapRotationListener({});
+    return;
+  }
+  auto const method = jni::GetMethodID(env, listener, "onMapRotation", "(D)V");
+  frm()->SetMapRotationListener([ref = jni::make_global_ref(listener), method](double radians)
+  { jni::GetEnv()->CallVoidMethod(*ref, method, radians); });
+}
+
+JNIEXPORT void Java_app_organicmaps_sdk_Framework_nativeTapCompass(JNIEnv *, jclass)
+{
+  if (auto engine = frm()->GetDrapeEngine(); engine != nullptr)
+    engine->TapCompass();
+}
+
 JNIEXPORT jint Java_app_organicmaps_sdk_Framework_nativeGetDrawScale(JNIEnv * env, jclass)
 {
   return static_cast<jint>(frm()->GetDrawScale());

@@ -48,6 +48,17 @@ public final class InCarSettingsFragment extends SettingsPrefsFragment
         updateLocationAccess();
       });
 
+  private void bindStripOpacity(@NonNull String key, boolean red)
+  {
+    final ListPreference opacity = getPreference(key);
+    opacity.setValue(Integer.toString(InCarSettingsStore.stripOpacity(requireContext(), red)));
+    opacity.setSummaryProvider(ListPreference.SimpleSummaryProvider.getInstance());
+    opacity.setOnPreferenceChangeListener((preference, value) -> {
+      InCarSettingsStore.setStripOpacity(requireContext(), red, Integer.parseInt((String) value));
+      return true;
+    });
+  }
+
   @Override
   protected @XmlRes int getXmlResources()
   {
@@ -103,6 +114,8 @@ public final class InCarSettingsFragment extends SettingsPrefsFragment
 
     if (findPreference("in_car_speed_edge_warning") != null)
     {
+      bindStripOpacity("in_car_amber_opacity", false);
+      bindStripOpacity("in_car_red_opacity", true);
       final TwoStatePreference edgeWarning = getPreference("in_car_speed_edge_warning");
       edgeWarning.setChecked(InCarSettingsStore.speedEdgeWarningEnabled(requireContext()));
       edgeWarning.setOnPreferenceChangeListener((preference, value) -> {

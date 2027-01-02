@@ -158,6 +158,8 @@ protected:
   std::unique_ptr<SearchAPI> m_searchAPI;
 
   ScreenBase m_currentModelView;
+  double m_mapRotation = 0.0;
+  std::function<void(double)> m_mapRotationListener;
   m2::RectD m_visibleViewport;
 
   using TViewportChangedFn = df::DrapeEngine::ModelViewChangedHandler;
@@ -554,6 +556,7 @@ public:
   void ShowRect(m2::AnyRectD const & rect, bool animation = true, bool useVisibleViewport = false);
 
   void SetViewportListener(TViewportChangedFn const & fn);
+  void SetMapRotationListener(std::function<void(double)> listener);
 
 #if defined(OMIM_OS_DESKTOP)
   using TGraphicsReadyFn = df::DrapeEngine::GraphicsReadyHandler;

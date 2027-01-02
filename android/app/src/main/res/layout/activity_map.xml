@@ -85,4 +85,19 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent" />
 
+  <!-- Last map layer, independent of panel visibility and speed-strip alpha. -->
+  <androidx.appcompat.widget.AppCompatImageButton
+    android:id="@+id/in_car_compass"
+    android:layout_width="@dimen/in_car_touch_target_extra_compact"
+    android:layout_height="@dimen/in_car_touch_target_extra_compact"
+    android:layout_gravity="bottom|right"
+    android:background="?attr/selectableItemBackgroundBorderless"
+    android:contentDescription="@string/in_car_compass_north"
+    android:elevation="12dp"
+    android:padding="2dp"
+    android:scaleType="fitCenter"
+    android:src="@drawable/ic_in_car_compass"
+    android:visibility="gone"
+    tools:ignore="RtlHardcoded" />
+
 </androidx.coordinatorlayout.widget.CoordinatorLayout>

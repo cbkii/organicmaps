@@ -77,6 +77,15 @@ public class Framework
 
   public static native void nativeShowTrackRect(long track);
 
+  @Keep
+  public interface MapRotationListener {
+    void onMapRotation(double radians);
+  }
+
+  public static native void nativeSetMapRotationListener(@Nullable MapRotationListener listener);
+
+  public static native void nativeTapCompass();
+
   public static native int nativeGetDrawScale();
 
   public static native void nativePokeSearchInViewport();

@@ -64,5 +64,34 @@
   <color name="in_car_speed_edge_warning_orange">#FF9800</color>
   <color name="in_car_speed_edge_warning_red">#F44336</color>
   <string name="in_car_speed_edge_warning_title">Full-height speed warning</string>
-  <string name="in_car_speed_edge_warning_summary">Display a translucent orange/red warning along the driver-side edge when speeding.</string>
+  <string name="in_car_speed_edge_warning_summary">Show an amber or red strip on the driver side when speeding.</string>
+  <string name="in_car_compass_north">Compass. Turn map north up</string>
+  <string name="in_car_amber_opacity">Amber warning strip opacity</string>
+  <string name="in_car_red_opacity">Red warning strip opacity</string>
+  <string-array name="in_car_strip_opacity_entries" translatable="false">
+    <item>0%</item>
+    <item>10%</item>
+    <item>20%</item>
+    <item>30%</item>
+    <item>40%</item>
+    <item>50%</item>
+    <item>60%</item>
+    <item>70%</item>
+    <item>80%</item>
+    <item>90%</item>
+    <item>100%</item>
+  </string-array>
+  <string-array name="in_car_strip_opacity_values" translatable="false">
+    <item>0</item>
+    <item>10</item>
+    <item>20</item>
+    <item>30</item>
+    <item>40</item>
+    <item>50</item>
+    <item>60</item>
+    <item>70</item>
+    <item>80</item>
+    <item>90</item>
+    <item>100</item>
+  </string-array>
 </resources>

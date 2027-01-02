@@ -294,6 +294,14 @@ void Framework::OnUserPositionChanged(m2::PointD const & position, bool hasPosit
 
 void Framework::OnViewportChanged(ScreenBase const & screen)
 {
+  // A change of angle can leave the axis-aligned clip rect unchanged.
+  if (double const angle = screen.GetAngle(); angle != m_mapRotation)
+  {
+    m_mapRotation = angle;
+    if (m_mapRotationListener)
+      m_mapRotationListener(angle);
+  }
+
   // Drape engine may spuriously call OnViewportChanged. Filter out the calls that
   // change the viewport from the drape engine's point of view but leave it almost
   // the same from the point of view of the framework and all its subsystems such as search api.
@@ -1096,6 +1104,13 @@ void Framework::ShowRect(m2::AnyRectD const & rect, bool animation, bool useVisi
 {
   if (m_drapeEngine)
     m_drapeEngine->SetModelViewAnyRect(rect, animation, useVisibleViewport);
+}
+
+void Framework::SetMapRotationListener(std::function<void(double)> listener)
+{
+  m_mapRotationListener = std::move(listener);
+  if (m_mapRotationListener)
+    m_mapRotationListener(m_mapRotation);
 }
 
 void Framework::SetViewportListener(TViewportChangedFn const & fn)

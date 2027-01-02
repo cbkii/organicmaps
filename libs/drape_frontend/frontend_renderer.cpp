@@ -424,6 +424,7 @@ void FrontendRenderer::AcceptMessage(ref_ptr<Message> message)
     ref_ptr<ChangeMyPositionModeMessage> msg = message;
     switch (msg->GetChangeType())
     {
+    case ChangeMyPositionModeMessage::TapCompass: OnCompassTapped(); break;
     case ChangeMyPositionModeMessage::SwitchNextMode:
       m_myPositionController->NextMode(m_userEventStream.GetCurrentScreen());
       break;

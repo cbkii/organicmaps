@@ -15,6 +15,8 @@ public final class InCarSettingsStore
   private static final String KEY_BUDGET_RENDERING = "InCarBudgetRendering";
   static final String KEY_CONTROL_POSITION = "InCarControlPosition";
   static final String KEY_SPEED_EDGE_WARNING = "InCarSpeedEdgeWarning";
+  static final String KEY_AMBER_OPACITY = "InCarAmberStripOpacity";
+  static final String KEY_RED_OPACITY = "InCarRedStripOpacity";
   private static final String KEY_MAP_AGE_WARNING = "InCarMapAgeWarning";
   private static final String KEY_DRIVING_VIEW_SESSION_ENABLED = "InCarDrivingViewSessionEnabled";
   private static final String KEY_DRIVING_VIEW_SESSION_SOURCE = "InCarDrivingViewSessionSource";
@@ -162,6 +164,20 @@ public final class InCarSettingsStore
   public static void setBudgetRenderingEnabled(@NonNull Context context, boolean enabled)
   {
     prefs(context).edit().putBoolean(KEY_BUDGET_RENDERING, enabled).apply();
+  }
+
+  public static int stripOpacity(@NonNull Context context, boolean red)
+  {
+    final int percent = prefs(context).getInt(red ? KEY_RED_OPACITY : KEY_AMBER_OPACITY, 50);
+    return Math.max(0, Math.min(100, percent));
+  }
+
+  public static void setStripOpacity(@NonNull Context context, boolean red, int percent)
+  {
+    prefs(context)
+        .edit()
+        .putInt(red ? KEY_RED_OPACITY : KEY_AMBER_OPACITY, Math.max(0, Math.min(100, percent)))
+        .apply();
   }
 
   public static boolean speedEdgeWarningEnabled(@NonNull Context context)

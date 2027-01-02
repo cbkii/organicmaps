@@ -49,6 +49,12 @@ public class MapController implements DefaultLifecycleObserver
     return isRenderingActive() && mMap.hasReadySurface();
   }
 
+  /** Called before the first surface layout when the host supplies its own compass. */
+  public void useExternalCompass()
+  {
+    mMap.useExternalCompass();
+  }
+
   public void updateCompassOffset(int offsetX, int offsetY)
   {
     mMap.updateCompassOffset(mMapView.getContext(), offsetX, offsetY, true);

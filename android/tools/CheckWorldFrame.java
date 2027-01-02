@@ -13,6 +13,27 @@ class CheckWorldFrame
       throw new IllegalArgumentException("Invalid screenshot");
     if (!hasMap(frame))
       System.exit(2);
+    if (!hasCompass(frame))
+      System.exit(3);
+  }
+
+  // The fixed emulator uses the left dock. Look for the compass face and red needle together
+  // in the bottom-right quadrant, allowing for system insets and the compact display override.
+  static boolean hasCompass(BufferedImage frame)
+  {
+    int face = 0, needle = 0;
+    for (int y = frame.getHeight() / 2; y < frame.getHeight(); ++y)
+    {
+      for (int x = frame.getWidth() / 2; x < frame.getWidth(); ++x)
+      {
+        int pixel = frame.getRGB(x, y);
+        if (near(pixel, 25, 35, 47))
+          ++face;
+        if (near(pixel, 255, 83, 73))
+          ++needle;
+      }
+    }
+    return face >= 64 && needle >= 12;
   }
 
   static boolean hasMap(BufferedImage frame)

@@ -15,7 +15,8 @@ CATEGORIES = {
     "navigation": ["@string/pref_3d", "@string/pref_auto_zoom",
                    "@string/prefs_routing", "in_car_navigation_action_delay",
                    "in_car_route_resume_minutes", "@string/pref_tts_screen",
-                   "@string/pref_in_car_navigation_fallback_mode", "in_car_speed_edge_warning"],
+                   "@string/pref_in_car_navigation_fallback_mode", "in_car_speed_edge_warning",
+                   "in_car_amber_opacity", "in_car_red_opacity"],
     "driving": ["@string/pref_in_car_driving_view_mode", "@string/pref_in_car_auto_return_driving_view",
                 "@string/pref_auto_follow_location_on_launch", "@string/pref_in_car_startup_map_view",
                 "in_car_compact_startup", "in_car_location_access",
@@ -48,6 +49,27 @@ class InCarSettingsNavigationTest(unittest.TestCase):
         cls.main = ET.parse(RES / "xml/prefs_main.xml").getroot()
         cls.vehicle = ET.parse(RES / "xml/prefs_in_car.xml").getroot()
 
+    def test_compass_is_the_last_map_layer_in_every_mode(self):
+        root = ET.parse(RES / "layout/activity_map.xml").getroot()
+        attr = "{http://schemas.android.com/apk/res/android}"
+        self.assertEqual(root[-1].get(attr + "id"), "@+id/in_car_compass")
+        self.assertEqual(root[-1].get(attr + "layout_gravity"), "bottom|right")
+        self.assertIsNotNone(root[0].find(".//ViewStub[@" + attr + "id='@+id/in_car_speed_warning_overlay_stub']"))
+        activity = MAP_ACTIVITY.read_text()
+        self.assertIn("InCarCompass.attach(this);", activity)
+        self.assertIn("mMapController.useExternalCompass();", activity)
+
+    def test_strip_opacity_choices_match_percentages(self):
+        root = ET.parse(RES / "values/in_car_runtime_ui.xml").getroot()
+        values = [str(n) for n in range(0, 101, 10)]
+        for suffix, expected in (("entries", [v + "%" for v in values]), ("values", values)):
+            items = root.find(f"string-array[@name='in_car_strip_opacity_{suffix}']")
+            self.assertEqual([item.text for item in items], expected)
+        for screen in (self.layout, self.vehicle):
+            for key in ("in_car_amber_opacity", "in_car_red_opacity"):
+                pref = screen.find(f".//ListPreference[@{ANDROID_KEY}='{key}']")
+                self.assertEqual(pref.get(ANDROID_KEY.replace("}key", "}dependency")), "in_car_speed_edge_warning")
+
     def test_seven_stable_root_screens(self):
         screens = list(self.layout)
         self.assertEqual([x.attrib[ANDROID_KEY] for x in screens],
@@ -65,7 +87,7 @@ class InCarSettingsNavigationTest(unittest.TestCase):
                     found.append(item.attrib[ANDROID_KEY])
             self.assertEqual(found, CATEGORIES[section], section)
             keys.extend(found)
-        self.assertEqual(len(keys), 43)
+        self.assertEqual(len(keys), 45)
         self.assertEqual(len(keys), len(set(keys)))
         originals = {x.attrib[ANDROID_KEY] for root in (self.main, self.vehicle)
                      for x in root.iter() if ANDROID_KEY in x.attrib}

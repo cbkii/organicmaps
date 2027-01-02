@@ -2,8 +2,10 @@ package app.organicmaps.incar;
 
 import static org.junit.Assert.*;
 
+import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
 import android.view.Gravity;
 import android.view.View;
@@ -18,6 +20,71 @@ import org.junit.runner.RunWith;
 @RunWith(AndroidJUnit4.class)
 public class InCarSpeedWarningViewTest
 {
+  @Test
+  public void compassClearsNavigationFooterAndRightRailWithoutDrifting()
+  {
+    final Rect bounds = new Rect(8, 8, 792, 392);
+    final Rect corner = new Rect(737, 337, 792, 392);
+    final Rect footer = new Rect(0, 324, 800, 400);
+    final Rect leftRail = new Rect(0, 70, 76, 320);
+    final Rect rightRail = new Rect(724, 70, 800, 320);
+    InCarCompass.avoidControl(corner, bounds, leftRail, 8);
+    assertEquals(new Rect(737, 337, 792, 392), corner);
+    InCarCompass.avoidControl(corner, bounds, footer, 8);
+    assertEquals(new Rect(737, 261, 792, 316), corner);
+    InCarCompass.avoidControl(corner, bounds, rightRail, 8);
+    assertEquals(new Rect(661, 261, 716, 316), corner);
+    InCarCompass.avoidControl(corner, bounds, rightRail, 8);
+    assertEquals(new Rect(661, 261, 716, 316), corner);
+  }
+
+  @Test
+  public void stripOpacitiesAreIndependentAndRefreshWithoutASeverityChange()
+  {
+    try (ActivityScenario<InCarUiTestActivity> scenario = ActivityScenario.launch(InCarUiTestActivity.class))
+    {
+      scenario.onActivity(activity -> {
+        final InCarSpeedWarningView strip = new InCarSpeedWarningView(activity, null);
+        final SharedPreferences prefs = app.organicmaps.MwmApplication.prefs(activity);
+        final String amber = InCarSettingsStore.KEY_AMBER_OPACITY;
+        final String red = InCarSettingsStore.KEY_RED_OPACITY;
+        final int savedAmber = prefs.getInt(amber, -1);
+        final int savedRed = prefs.getInt(red, -1);
+        try
+        {
+          prefs.edit().remove(amber).remove(red).apply();
+          strip.render(true, InCarSpeedDisplayPolicy.Severity.WARNING);
+          assertEquals(0.5f, strip.getAlpha(), 0.001f);
+          strip.render(true, InCarSpeedDisplayPolicy.Severity.SEVERE);
+          assertEquals(0.5f, strip.getAlpha(), 0.001f);
+          InCarSettingsStore.setStripOpacity(activity, true, 80);
+          strip.render(true, InCarSpeedDisplayPolicy.Severity.SEVERE);
+          assertEquals(0.8f, strip.getAlpha(), 0.001f);
+          InCarSettingsStore.setStripOpacity(activity, false, 20);
+          strip.render(true, InCarSpeedDisplayPolicy.Severity.WARNING);
+          assertEquals(0.2f, strip.getAlpha(), 0.001f);
+          strip.render(true, InCarSpeedDisplayPolicy.Severity.SEVERE);
+          assertEquals(0.8f, strip.getAlpha(), 0.001f);
+          InCarSettingsStore.setStripOpacity(activity, true, 101);
+          InCarSettingsStore.setStripOpacity(activity, false, -1);
+          strip.render(true, InCarSpeedDisplayPolicy.Severity.SEVERE);
+          assertEquals(1f, strip.getAlpha(), 0.001f);
+          strip.render(true, InCarSpeedDisplayPolicy.Severity.WARNING);
+          assertEquals(0f, strip.getAlpha(), 0.001f);
+        }
+        finally
+        {
+          final SharedPreferences.Editor restore = prefs.edit().remove(amber).remove(red);
+          if (savedAmber >= 0)
+            restore.putInt(amber, savedAmber);
+          if (savedRed >= 0)
+            restore.putInt(red, savedRed);
+          restore.apply();
+        }
+      });
+    }
+  }
+
   @Test
   public void bannerIsHalfTransparentInsetAwareAndPassiveAtEverySize()
   {
